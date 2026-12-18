@@ -27,8 +27,13 @@ export function readNumericOption(value: string | undefined, fallback: number): 
   return Number(text)
 }
 
-/** 分子0・分母1の省略値を共有し、シャドー、挿入後の表示、反転の座標を揃える。 */
+/** 保存後に本体が読む横オフセットを返す。分母まで届かない配列はオフセットなしとして扱う。 */
 export function readNoteOffset(option: readonly string[], index: number) {
+  // 保存時は末尾の空欄を省略し、後続項目がある場合だけ途中の空欄を既定値で補う。
+  if (!option.slice(index + 1).some(value => value != null && value !== '')) {
+    return null
+  }
+
   return {
     numerator: readNumericOption(option[index], 0),
     denominator: readNumericOption(option[index + 1], 1),
@@ -37,7 +42,13 @@ export function readNoteOffset(option: readonly string[], index: number) {
 
 /** 横オフセットを60px幅のレーンで描画する。壊れた入力の編集中も描画座標には有限値を使う。 */
 export function getNoteOffsetPixels(option: readonly string[], index: number): number {
-  const { numerator, denominator } = readNoteOffset(option, index)
+  const fraction = readNoteOffset(option, index)
+
+  if (fraction === null) {
+    return 0
+  }
+
+  const { numerator, denominator } = fraction
 
   if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
     return 0

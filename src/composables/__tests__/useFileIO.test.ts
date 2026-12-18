@@ -91,20 +91,52 @@ describe('useFileIO', () => {
 
       expect(after).toEqual([
         { type: 4, lane: 4, measure: 0, position: 1, split: 4, end: [], option: ['-1', '-1', '3', '1.5', '-0.8'] },
-        { type: 6, lane: 2, measure: 0, position: 2, split: 4, end: [], option: ['2', '1', '1'] },
+        { type: 6, lane: 2, measure: 0, position: 2, split: 4, end: [], option: ['2', '-1'] },
       ])
 
       for (let index = 0; index < before.length; index++) {
         const source = before[index]
         const mirrored = after[index]
         // ChartParserの描画座標と判定エフェクトが参照する中心座標。
-        const center = source.lane + Number(source.option[1]) / Number(source.option[2])
-        const reflectedCenter = mirrored.lane + Number(mirrored.option[1]) / Number(mirrored.option[2])
+        const center = source.lane + (source.option.length >= 3 ? Number(source.option[1]) / Number(source.option[2]) : 0)
+        const reflectedCenter = mirrored.lane + (mirrored.option.length >= 3 ? Number(mirrored.option[1]) / Number(mirrored.option[2]) : 0)
 
         expect(reflectedCenter).toBeCloseTo(6 - center)
         expect(mirrored.option[0]).toBe(original[index].option[0])
       }
-      expect(chartData.currentChart.value[1].option).toEqual(['2', '1'])
+      expect(chartData.currentChart.value[1].option).toEqual(['2', '-1'])
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('分子だけ指定された既存のフリックとテクスチャを、無編集で開いて保存しても分母を追加しない', async () => {
+    const { fileIO } = setup()
+    const notes = [
+      { type: 3, option: ['-1', '1'] },
+      { type: 90, option: ['4', '-1', '-2'] },
+      { type: 94, option: ['texture/test.png', '1', '0.25', '1'] },
+    ].map((note, position) => ({
+      ...note,
+      lane: 2,
+      measure: 0,
+      position,
+      split: 4,
+      end: [],
+    }))
+    const file = new File([JSON.stringify({ easy: notes })], 'legacy.json', { type: 'application/json' })
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:test')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      fileIO.readFile(file)
+      await vi.waitFor(() => expect(fileIO.isLoaded.value).toBe(true))
+      fileIO.saveFile()
+      const saved = JSON.parse(await readSavedText(createObjectURL.mock.calls[0][0]))
+
+      expect(saved.easy).toEqual(notes)
     } finally {
       vi.restoreAllMocks()
       vi.unstubAllGlobals()

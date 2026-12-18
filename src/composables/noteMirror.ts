@@ -75,7 +75,14 @@ function reflectOrbit(option: string[], index: number): void {
 
 /** 横オフセットを反転し、分数と合わせたノーツの基準レーンを返す。 */
 function reflectOffset(type: number, lane: number, option: string[], index: number): number {
-  const { numerator, denominator } = readNoteOffset(option, index)
+  const offset = readNoteOffset(option, index)
+
+  if (offset === null) {
+    // 本体が横オフセットを適用しない譜面では、基準レーンだけを反転して入力済みの分子を保持する。
+    return 6 - lane
+  }
+
+  const { numerator, denominator } = offset
 
   if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator) || denominator === 0) {
     throw new Error('横オフセットの分子・分母は整数で指定し、分母は0以外にしてください')

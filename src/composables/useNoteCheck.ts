@@ -1,6 +1,5 @@
 import type { NoteData } from 'chart-types'
 import type { DifficultyString, ExtendedChartData, ExtendedNoteData } from '../types'
-import { getOffsetNumeratorIndex, readNumericOption } from './noteGeometry'
 
 type ComparatorsOption = {
   /** preAppendNotes 内を走査するかどうか */
@@ -188,26 +187,9 @@ export function getValidatedOptions(note: NoteData): string[] {
   }
   if (type === 95 && Number(note.position) === 0) option[0] = '-1'
 
-  const numeratorIndex = getOffsetNumeratorIndex(type)
-
-  if (numeratorIndex !== undefined) {
-    const denominatorIndex = numeratorIndex + 1
-    const numerator = readNumericOption(option[numeratorIndex], 0)
-
-    for (const index of [numeratorIndex, denominatorIndex]) {
-      if (option[index]?.trim() === '') {
-        option[index] = ''
-      }
-    }
-
-    // 本体は分母まで揃った場合に分数を読むため、入力済みの非ゼロの分子には1を補う。
-    if (Number.isSafeInteger(numerator) && numerator !== 0 && !option[denominatorIndex]) {
-      option[denominatorIndex] = '1'
-    }
-  }
-
   // 不明なtypeでも入力済みの値と添字を保持し、Stringの配列として返す。
   const { defaults = [], required = 0 } = optionDefaults[type] ?? {}
+  // 末尾の分母は省略を保ち、同じ譜面を保存し直したときの本体での横位置を維持する。
   while (option.length > required && option.at(-1) === '') option.pop()
   return Array.from({ length: Math.max(required, option.length) }, (_, index) =>
     option[index] === undefined || option[index] === ''

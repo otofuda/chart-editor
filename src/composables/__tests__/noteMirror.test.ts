@@ -41,7 +41,7 @@ describe('左右反転の候補', () => {
     { type: 6, option: ['-1', '2', '-5'], nextType: 6, nextOption: ['-1', '-2', '-5'] },
     { type: 7, option: ['', '', '', '', '-2'], nextType: 7, nextOption: ['', '', '', '', '2'] },
     { type: 3, option: ['-1', '0'], nextType: 4, nextOption: ['-1', '0'] },
-    { type: 4, option: ['-1', '1'], nextType: 3, nextOption: ['-1', '-1'] },
+    { type: 4, option: ['-1', '1'], nextType: 3, nextOption: ['-1', '1'] },
     { type: 6, option: [], nextType: 6, nextOption: [] },
     { type: 90, option: ['3', '-1', '1', '3', '', '-0.5'], nextType: 90, nextOption: ['4', '-1', '-1', '3', '', '0.5'] },
   ])('type $type の幅・分母・速度とoptionの構造を保って鏡像にする ($option)', ({ type, option, nextType, nextOption }) => {
@@ -58,14 +58,15 @@ describe('左右反転の候補', () => {
   })
 
   it.each([
-    { type: 3, option: ['-1', '1'], expected: ['-1', '-1', '1'] },
-    { type: 90, option: ['4', '-1', '-1', ''], expected: ['3', '-1', '1', '1'] },
-  ])('type $type の分母省略を保存で補い、本体に反転後の横オフセットを渡す', ({ type, option, expected }) => {
+    { type: 3, option: ['-1', '1'], expected: ['-1', '1'] },
+    { type: 90, option: ['4', '-1', '-1', ''], expected: ['3', '-1', '-1'] },
+    { type: 94, option: ['texture/test.png', '1', '0.25', '1'], expected: ['texture/test.png', '1', '0.25', '1'] },
+  ])('type $type の末尾の分母が省略されている場合は、基準レーンだけを反転して保存する', ({ type, option, expected }) => {
     const source = note({ type, option })
 
     mirror([source])
 
-    expect(getValidatedNote(source).option).toEqual(expected)
+    expect(getValidatedNote(source)).toMatchObject({ lane: 4, option: expected })
   })
 
   it('始点と複数小節に伸びる枝を反転しても、時刻・曲線・幅と各ノーツの参照を保つ', () => {
