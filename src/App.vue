@@ -130,14 +130,14 @@
               </v-btn>
             </v-row>
             <v-row>
-              <!-- Type -->
+              <!-- 種別を代入する前に変更元を参照し、フリック間で入力済みのoptionを引き継ぐ。 -->
               <v-col cols="12" sm="3">
                 <v-select
                   :items="noteTypes"
                   hide-details
                   label="ノート種別"
                   @update:model-value="changeAppendNoteType"
-                  v-model="appendNote.type"
+                  :model-value="appendNote.type"
                   variant="outlined"
                   density="compact"
                 >
@@ -523,7 +523,7 @@
               color="warning"
               variant="outlined"
               prepend-icon="mdi-select-off"
-              :title="shortcutTitle('escape')"
+              :title="shortcutTitle('clearSelection')"
               @click="selectionClear"
             >
               すべて選択解除
@@ -804,6 +804,17 @@
             @click="dialog.checked = false"
           />
         </template>
+        <v-divider></v-divider>
+        <v-card-text>
+          <v-btn
+            color="primary"
+            prepend-icon="mdi-flip-horizontal"
+            :disabled="selectionNumber === 0"
+            @click="selectionMirror"
+          >
+            左右反転
+          </v-btn>
+        </v-card-text>
         <v-divider></v-divider>
         <v-card-text>
           <strong>
@@ -1140,6 +1151,7 @@ import {
   appendNotesKey,
   getMovedNoteKey,
   copyNotesToDifficultyKey,
+  mirrorMeasureNotesKey,
   setAppendNoteInfoKey,
   chartHistoryKey,
 } from './composables/injectionKeys'
@@ -1243,6 +1255,8 @@ const {
   selectionMeasureAddition,
   selectionAll,
   selectionClear,
+  selectionMirror,
+  mirrorMeasureNotes,
   selectionDelete: doSelectionDelete,
   selectionChangeType,
   selectionChangeLane,
@@ -1311,6 +1325,7 @@ function isEditorShortcutEnabled(id: EditorShortcutId): boolean {
     case 'appendNotes':
       return isAppendMode.value && preAppendNotes.value.length > 0
     case 'deleteSelection':
+    case 'clearSelection':
       return selectionNumber.value > 0
     case 'escape':
       return Boolean(previewRef.value?.isPlaying) || selectionNumber.value > 0
@@ -1331,6 +1346,7 @@ useEditorShortcuts({
   placeNotes: () => placeNotes(appendNote.value),
   appendNotes: () => appendNotes(...preAppendNotes.value),
   selectAll: selectionAll,
+  clearSelection: selectionClear,
   deleteSelection: openSelectionDelete,
   escape: () => {
     // 一回のEscで再生停止と選択解除の両方を行わない。
@@ -1534,6 +1550,7 @@ provide(cancelNoteKey, cancelNote)
 provide(appendNotesKey, appendNotes)
 provide(getMovedNoteKey, getMovedNote)
 provide(copyNotesToDifficultyKey, copyNotesToDifficulty)
+provide(mirrorMeasureNotesKey, mirrorMeasureNotes)
 provide(setAppendNoteInfoKey, setAppendNoteInfo)
 
 // --- Lifecycle ---

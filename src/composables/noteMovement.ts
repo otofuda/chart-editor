@@ -6,7 +6,7 @@ export type NoteMoveSource = 'chart' | 'draft'
 
 /** ダミーノーツの場合は擬態先、それ以外は自身のノーツ種別を返す。 */
 export function effectiveNoteType(note: NoteData): number {
-  return note.type === 90 ? Number(note.option[0]) : note.type
+  return note.type === 90 ? Number(note.option?.[0]) : note.type
 }
 
 /** 配置前は音札の縦移動も許可し、挿入済みの音札はドラッグ対象から除く。 */

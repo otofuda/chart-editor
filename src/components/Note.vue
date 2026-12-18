@@ -237,7 +237,8 @@
 import { computed, inject, ref, type ComponentPublicInstance } from 'vue'
 import { stopNumberInputArrowKeys } from '@/composables/useNumberInputKeys'
 import { type ExtendedNoteData, type Measure } from '@/types'
-import { noteTypes, noteOptions } from '@/composables/useNoteTypes'
+import { isFlickNoteType, noteTypes, noteOptions } from '@/composables/useNoteTypes'
+import { getDividerLength, getNoteOffsetPixels, getTextureWidth } from '@/composables/noteGeometry'
 import { isDuplicated, hasError, isLanelessNote } from '@/composables/useNoteCheck'
 import { deleteNotesKey, otofudaWarningKey, setAppendNoteInfoKey, showSnackbarKey } from '@/composables/injectionKeys'
 import { useNoteMeasureEdit } from '@/composables/useNoteMeasureEdit'
@@ -358,51 +359,50 @@ const drawOptions = computed(() => {
   return props.note.option
 })
 
+/** 小節内での左端位置。フリックやテクスチャでは幅の中心に分数オフセットを加える。 */
 const positionLeft = computed(() => {
   // TAP, ロング, 区切り線, コメント
-  if ([1, 2, 95, 100].includes(drawType.value)) return (props.note.lane - 1) * 60
-  // 左右フリック, 上下フリック
-  else if ([3, 4, 6, 7].includes(drawType.value)) {
-    let _width = Number(drawOptions.value[0]) || 3
-    if (_width === -1) _width = 3
-    const _left = (props.note.lane - 1) * 60 + 30
-    let _offset = 0
-    const numer = Number(drawOptions.value[1]), denom = Number(drawOptions.value[2])
-    if (numer && denom) _offset = (numer / denom) * 60
-    return _left - (_width / 2) * 60 + _offset
-  // テクスチャ
-  } else if (drawType.value === 94) {
-    let _width = Number(drawOptions.value[1]) || 1
-    const _left = (props.note.lane - 1) * 60 + 30
-    let _offset = 0
-    if (drawOptions.value[3] && drawOptions.value[4]) _offset = (Number(drawOptions.value[3]) / Number(drawOptions.value[4])) * 60
-    return _left - (_width / 2) * 60 + _offset
-  // LED制御
-  } else if (drawType.value === 96) return -50
-  // 音札, その他特殊ノーツ
-  else return 0
+  if ([1, 2, 95, 100].includes(drawType.value)) {
+    return (props.note.lane - 1) * 60
+  }
+
+  const center = (props.note.lane - 1) * 60 + 30
+
+  if (isFlickNoteType(drawType.value)) {
+    const optionWidth = Number(drawOptions.value[0]) || 3
+    const width = optionWidth === -1 ? 3 : optionWidth
+    const offset = getNoteOffsetPixels(drawOptions.value, 1)
+
+    return center - (width / 2) * 60 + offset
+  }
+
+  if (drawType.value === 94) {
+    const width = getTextureWidth(drawOptions.value)
+    const offset = getNoteOffsetPixels(drawOptions.value, 3)
+
+    return center - (width / 2) * 60 + offset
+  }
+
+  return drawType.value === 96 ? -50 : 0
 })
 
 const positionBottom = computed(() => (props.note.position / props.note.split) * props.measure.measureHeight)
 
+/** ノーツの描画幅。区切り線は左端基準で、フリックなどは中心から均等に広げる。 */
 const noteWidth = computed(() => {
   // TAP, ロング, 終点, コメント
   if ([1, 2, 89, 100].includes(drawType.value)) return 60
   // 左右フリック, 上下フリック
-  else if ([3, 4, 6, 7].includes(drawType.value)) {
+  else if (isFlickNoteType(drawType.value)) {
     let _width = Number(drawOptions.value[0]) || 3
     if (_width === -1) _width = 3
     return 60 * _width
   // テクスチャ
   } else if (drawType.value === 94) {
-    let _width = Number(drawOptions.value[1]) || 1
-    return 60 * _width - 1
+    return 60 * getTextureWidth(drawOptions.value) - 1
   // 区切り線
   } else if (drawType.value === 95) {
-    let _width = Number(drawOptions.value[0]) || 1
-    if (_width === -1) _width = 1
-    if (props.note.position === 0) _width = 5
-    return 60 * _width
+    return 60 * getDividerLength(Number(drawOptions.value[0]) || 1, props.note.position)
   // LED制御
   } else if (drawType.value === 96) return 40
   // その他

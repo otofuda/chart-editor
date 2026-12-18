@@ -2,7 +2,8 @@ import { ref, computed } from 'vue'
 import type { NoteData, LaneType } from 'chart-types'
 import type { ExtendedNoteData, DifficultyString } from '../types'
 import type { useChartData } from './useChartData'
-import { noteOptions } from './useNoteTypes'
+import { planNoteMirror } from './noteMirror'
+import { isFlickNoteType, noteOptions } from './useNoteTypes'
 
 type ChartData = ReturnType<typeof useChartData>
 
@@ -73,7 +74,7 @@ export function useSelection(
       selectionCommonType.value !== null ||
       (
         targets.length > 0 &&
-        targets.every(note => [3, 4, 6, 7].includes(note.type))
+        targets.every(note => isFlickNoteType(note.type))
       )
     )
   })
@@ -172,12 +173,68 @@ export function useSelection(
   }
 
   /**
-   * すべて選択解除する
+   * 現在難易度で選択中のノーツのフラグを解除する。
+   * 再生側は譜面配列の差し替えを監視するため、配列も各ノーツも同じ参照を保つ。
+   * 選択状態は譜面の編集履歴に含めない。
    */
   function selectionClear(): void {
-    chartObject.value[currentDifficulty.value] = currentChart.value.map(
-      (note: NoteData) => ({ ...note, isSelected: false })
-    )
+    for (const note of selectionNotes.value) {
+      note.isSelected = false
+    }
+  }
+
+  /**
+   * 現在難易度の反転候補を検証し、成功した場合だけ一度の編集として適用する。
+   * @param isTarget 選択操作または小節メニューの対象ルートを決める条件。
+   */
+  function mirrorNotes(isTarget: (note: ExtendedNoteData) => boolean): void {
+    const { history } = chartData
+
+    // 入力欄に未確定の変更がある場合は先に適用し、検証と反転で同じ配置を使う。
+    history.commitEdit()
+
+    const chart = currentChart.value
+    const targets = chart.filter(isTarget)
+
+    if (targets.length === 0) {
+      showSnackbar('左右反転の対象ノーツがありません')
+      return
+    }
+
+    const result = planNoteMirror(chart, targets)
+
+    if ('error' in result) {
+      showSnackbar(`左右反転を中止しました：${result.error}`)
+      return
+    }
+
+    if (result.changes.length === 0) {
+      showSnackbar('左右反転による変更はありません')
+      return
+    }
+
+    // 各ノーツへの変更を一つの履歴にまとめ、index と選択状態を引き継ぐ。
+    history.run({ label: 'ノーツを左右反転' }, () => {
+      for (const { source, value } of result.changes) {
+        Object.assign(source, value)
+      }
+    })
+
+    showSnackbar(`${result.rootCount}個のノーツを左右反転しました`)
+  }
+
+  /** 現在の難易度のチェック済みノーツを一度に反転する。 */
+  function selectionMirror(): void {
+    mirrorNotes(note => Boolean(note.isSelected))
+  }
+
+  /**
+   * 操作元小節に始点があるノーツを反転する。対象の絞り込みには既存の選択状態を参照する。
+   * @param measure メニューを開いた小節番号。
+   * @param onlySelected チェック済みのノーツに対象を絞る場合はtrue。
+   */
+  function mirrorMeasureNotes(measure: number, onlySelected: boolean): void {
+    mirrorNotes(note => note.measure === measure && (!onlySelected || Boolean(note.isSelected)))
   }
 
   /**
@@ -306,6 +363,8 @@ export function useSelection(
     selectionMeasureAddition,
     selectionAll,
     selectionClear,
+    selectionMirror,
+    mirrorMeasureNotes,
     selectionDelete: (close: () => void) => chartData.history.run(
       { label: '選択ノーツを削除' },
       () => selectionDelete(close)

@@ -8,6 +8,7 @@ import type {
 } from '../types'
 import { isDuplicated, getValidatedOptions, isLanelessNote } from './useNoteCheck'
 import { shiftLongNoteLane, shiftLongNotePosition } from './noteMovement'
+import { isFlickNoteType } from './useNoteTypes'
 import type { useChartData } from './useChartData'
 
 type ChartData = ReturnType<typeof useChartData>
@@ -202,16 +203,23 @@ export function useNoteEditor(
   }
 
   /**
-   * ノーツ種別変更時のオプション・終点・レーンを自動調整する
+   * ノーツ種別変更時のオプション・終点・レーンを自動調整する。
+   * フリック間の変更では同じ添字を使うため、入力中の空欄も含めてオプションを保持する。
+   * @param type 変更先の種別。省略時は現在の種別の初期値を設定する。
    */
   function changeAppendNoteType(type?: number): void {
+    const previousType = appendNote.value.type
+
     if (type !== undefined) {
       appendNote.value.type = Number(type)
     }
 
     // end を自動生成／削除
-    if (appendNote.value.type === 2) addEndToAppendNote()
-    else appendNote.value.end = []
+    if (appendNote.value.type === 2) {
+      addEndToAppendNote()
+    } else {
+      appendNote.value.end = []
+    }
 
     // type によって option を自動生成
     switch (appendNote.value.type) {
@@ -219,7 +227,9 @@ export function useNoteEditor(
       case 4:
       case 6:
       case 7:
-        appendNote.value.option = ['-1']
+        if (type === undefined || !isFlickNoteType(previousType)) {
+          appendNote.value.option = ['-1']
+        }
         break
       case 90:
         appendNote.value.option = ['1']
@@ -244,8 +254,11 @@ export function useNoteEditor(
     }
 
     // lane を自動変更
-    if (isLanelessNote(appendNote.value)) appendNote.value.lane = -1
-    else if (appendNote.value.lane === -1) appendNote.value.lane = 1
+    if (isLanelessNote(appendNote.value)) {
+      appendNote.value.lane = -1
+    } else if (appendNote.value.lane === -1) {
+      appendNote.value.lane = 1
+    }
   }
 
   /**

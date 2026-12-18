@@ -151,6 +151,21 @@ describe('入力欄と履歴', () => {
     expect(data.currentChart.value[0].position).toBe(0)
   })
 
+  it('配置済みフリックの種別を個別変更すると、optionを引き継いで一度で戻せる', async () => {
+    const option = ['-1', '-1', '3', '', '0.8', '追加項目']
+    const { data, wrapper } = setup(Note, [note({ type: 3, option })])
+    await wrapper.get('.note').trigger('click')
+    const select = wrapper.findAllComponents(input).find(field => field.props('label') === 'ノート種別')!
+
+    select.vm.$emit('update:modelValue', 7)
+
+    expect(data.currentChart.value[0]).toMatchObject({ type: 7, option })
+    expect(data.history.entries.value).toHaveLength(1)
+
+    data.history.undo()
+    expect(data.currentChart.value[0]).toMatchObject({ type: 3, option })
+  })
+
   it('コメントの入力も集約し、文字編集で元に戻した場合は履歴を作らない', async () => {
     const { data, wrapper } = setup(Note, [note({ type: 100, lane: -1, option: ['元のコメント'] })])
     const comment = wrapper.get('.note input:not([type="checkbox"])')

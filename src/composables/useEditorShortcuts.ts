@@ -7,6 +7,7 @@ export type EditorShortcutId =
   | 'placeNotes'
   | 'appendNotes'
   | 'selectAll'
+  | 'clearSelection'
   | 'deleteSelection'
   | 'escape'
   | 'help'
@@ -58,6 +59,12 @@ export const editorShortcuts: Readonly<Record<EditorShortcutId, ShortcutDefiniti
   selectAll: {
     label: 'すべて選択',
     bindings: [{ key: 'a', modifier: 'mod' }],
+  },
+  // Escは再生停止を優先するため、再生中も選択を解除できるキーを別に割り当てる。
+  // Ctrl/Cmd+Shift+A はChromeのタブ検索と重なるため、Shift+A を使う。
+  clearSelection: {
+    label: 'すべて選択解除',
+    bindings: [{ key: 'a', shift: true }],
   },
   deleteSelection: {
     label: '選択ノーツの削除確認',

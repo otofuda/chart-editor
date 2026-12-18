@@ -159,7 +159,8 @@ import { computed, inject, ref, watch } from 'vue'
 import { type ExtendedNoteData, type Measure } from '@/types'
 import type { NoteData } from 'chart-types'
 import { cancelNoteKey } from '@/composables/injectionKeys'
-import { getCurveType, generateHoldSvgPaths, type CurveType } from '@/composables/useNoteTypes'
+import { getCurveType, generateHoldSvgPaths, isFlickNoteType, type CurveType } from '@/composables/useNoteTypes'
+import { getDividerLength, getNoteOffsetPixels, getTextureWidth } from '@/composables/noteGeometry'
 import { noteDragKey } from '@/composables/useNoteDrag'
 import { effectiveNoteType } from '@/composables/noteMovement'
 import { getNoteMotion } from '@/composables/usePreviewNoteMotion'
@@ -248,21 +249,6 @@ const entireHeight = computed(() => {
   return (last?.measurePositionBottom ?? 0) + (last?.measureHeight ?? 0)
 })
 
-/**
- * 分数指定の横オフセット（px）を計算する。
- * 分母が0や非数値のときは0を返し、不正なCSS座標を防ぐ。
- */
-function getOptionOffset(numerValue: string | undefined, denomValue: string | undefined): number {
-  const numer = Number(numerValue)
-  const denom = Number(denomValue)
-
-  if (!Number.isFinite(numer) || !Number.isFinite(denom) || !numer || !denom) {
-    return 0
-  }
-
-  return (numer / denom) * 60
-}
-
 /** ロングの帯に接続する各ノードのレーン幅倍率を返す。始点（ダミー含む）は常に1とする。 */
 function getHoldNodeWidth(n: NoteData | ExtendedNoteData): number {
   const nodeDrawType = n.type === 90 ? Number(n.option[0]) : n.type
@@ -306,7 +292,7 @@ function getLeft(note: NoteData | ExtendedNoteData, isEndpoint = false) {
   }
 
   // 左右フリック, 上下フリック
-  if ([3, 4, 6, 7].includes(nodeDrawType)) {
+  if (isFlickNoteType(nodeDrawType)) {
     let width = Number(nodeOptions[0]) || 3
 
     if (width === -1) {
@@ -314,15 +300,15 @@ function getLeft(note: NoteData | ExtendedNoteData, isEndpoint = false) {
     }
 
     const center = (note.lane - 1) * 60 + 30
-    const offset = getOptionOffset(nodeOptions[1], nodeOptions[2])
+    const offset = getNoteOffsetPixels(nodeOptions, 1)
     return center - (width / 2) * 60 + offset
   }
 
   // テクスチャ
   if (nodeDrawType === 94) {
-    const width = Number(nodeOptions[1]) || 1
+    const width = getTextureWidth(nodeOptions)
     const center = (note.lane - 1) * 60 + 30
-    const offset = getOptionOffset(nodeOptions[3], nodeOptions[4])
+    const offset = getNoteOffsetPixels(nodeOptions, 3)
     return center - (width / 2) * 60 + offset
   }
 
@@ -376,7 +362,7 @@ function getWidth(note: NoteData | ExtendedNoteData, isEndpoint = false) {
   }
 
   // 左右フリック, 上下フリック
-  if ([3, 4, 6, 7].includes(nodeDrawType)) {
+  if (isFlickNoteType(nodeDrawType)) {
     let width = Number(nodeOptions[0]) || 3
 
     if (width === -1) {
@@ -388,23 +374,12 @@ function getWidth(note: NoteData | ExtendedNoteData, isEndpoint = false) {
 
   // テクスチャ
   if (nodeDrawType === 94) {
-    const width = Number(nodeOptions[1]) || 1
-    return 60 * width
+    return 60 * getTextureWidth(nodeOptions)
   }
 
   // 区切り線
   if (nodeDrawType === 95) {
-    let width = Number(nodeOptions[0]) || 1
-
-    if (width === -1) {
-      width = 1
-    }
-
-    if (note.position === 0) {
-      width = 5
-    }
-
-    return 60 * width
+    return 60 * getDividerLength(Number(nodeOptions[0]) || 1, note.position)
   }
 
   // LED制御

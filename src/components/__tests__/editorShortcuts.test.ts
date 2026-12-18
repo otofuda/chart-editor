@@ -3,9 +3,15 @@ import { defineComponent, h, nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import { VDialog } from 'vuetify/components/VDialog'
+import { VList, VListItem, VListItemSubtitle, VListItemTitle } from 'vuetify/components/VList'
 import { VMenu } from 'vuetify/components/VMenu'
+import { VRadio } from 'vuetify/components/VRadio'
+import { VRadioGroup } from 'vuetify/components/VRadioGroup'
+import { VSelect } from 'vuetify/components/VSelect'
+import { VTextField } from 'vuetify/components/VTextField'
 import App from '../../App.vue'
 import Preview from '../Preview.vue'
+import Measure from '../Measure.vue'
 import * as chartModule from '../../composables/useChartData'
 import type { ExtendedNoteData } from '../../types'
 
@@ -170,19 +176,32 @@ function note(overrides: Partial<ExtendedNoteData> = {}): ExtendedNoteData {
  * 指定した譜面をアプリに接続し、実際のメニュー・ダイアログと再生操作を使える状態にする。
  *
  * @param notes 現在の難易度へ配置するノーツ
+ * @param realControls 種別セレクト、小節メニューと対象範囲の選択欄も実物を使うか
  * @returns 選択状態や履歴を確認するための譜面データと操作
  */
-function setup(notes: ExtendedNoteData[] = []) {
+function setup(notes: ExtendedNoteData[] = [], realControls = false) {
   const data = chartModule.useChartData()
 
   data.chartObject.value.easy = notes
   vi.spyOn(chartModule, 'useChartData').mockReturnValue(data)
 
+  const componentsToRender = [
+    'MeasureComponent', 'v-select', 'v-radio', 'v-radio-group', 'v-text-field',
+    'v-list', 'v-list-item', 'v-list-item-title', 'v-list-item-subtitle',
+  ]
+  const resolvedStubs = realControls
+    ? Object.fromEntries(Object.entries(stubs).filter(([name]) => !componentsToRender.includes(name)))
+    : stubs
+
   wrapper = mount(App, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify({ components: { VMenu, VDialog } })],
-      stubs,
+      plugins: [createVuetify({
+        components: { VMenu, VDialog, VRadio, VRadioGroup, VSelect, VTextField, VList, VListItem, VListItemTitle, VListItemSubtitle },
+        // jsdomのセレクター実装では、Vuetifyのフォーカス捕捉用の :has() を評価できない。
+        defaults: realControls ? { VMenu: { captureFocus: false } } : undefined,
+      })],
+      stubs: { ...resolvedStubs, Note: true },
     },
   })
 
@@ -232,6 +251,26 @@ function findButton(text: string, root: ParentNode = wrapper.element) {
   }
 
   return result
+}
+
+/** Vuetifyのラベルを使って、表示中のテキスト入力かラジオボタンを取得する。 */
+function realInput(text: string, root: ParentNode = wrapper.element): HTMLInputElement {
+  const label = [...root.querySelectorAll('label')].find(label =>
+    label.textContent?.trim() === text && label.control instanceof HTMLInputElement
+  )
+
+  if (!(label?.control instanceof HTMLInputElement)) {
+    throw new Error(`入力欄が見つかりません：${text}`)
+  }
+
+  return label.control
+}
+
+/** Vuetifyの入力欄へ値を入力し、v-modelの反映まで待つ。 */
+async function fillRealInput(input: HTMLInputElement, value: string): Promise<void> {
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
 }
 
 describe('画面からショートカットで編集する', () => {
@@ -319,6 +358,131 @@ describe('画面からショートカットで編集する', () => {
 
     const input = wrapper.get('input[aria-label="BPM"]').element
     expect((await key('a', { ctrlKey: true }, input)).defaultPrevented).toBe(false)
+  })
+
+  it('Shift+Aは再生とノーツの参照を保って全選択解除し、入力やダイアログの操作を優先する', async () => {
+    const data = setup([
+      note({ isSelected: true }),
+      note({ index: 2, measure: 1, isSelected: true }),
+    ])
+    data.chartObject.value.hard = [note({ isSelected: true })]
+    const chart = data.currentChart.value
+    const [first, second] = chart
+    const preview = wrapper.getComponent(Preview)
+
+    await key(' ')
+    const input = wrapper.get('input[aria-label="BPM"]').element
+    expect((await key('A', { shiftKey: true }, input)).defaultPrevented).toBe(false)
+    expect((await key('A', { shiftKey: true, isComposing: true })).defaultPrevented).toBe(false)
+    await key('Delete')
+    expect(document.querySelector('.v-dialog.v-overlay--active')).not.toBeNull()
+    expect((await key('A', { shiftKey: true })).defaultPrevented).toBe(false)
+    expect(chart.map(note => note.isSelected)).toEqual([true, true])
+    await key('Escape')
+    expect(preview.classes()).toContain('playing')
+
+    const event = await key('A', { shiftKey: true })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(data.currentChart.value).toBe(chart)
+    expect(chart[0]).toBe(first)
+    expect(chart[1]).toBe(second)
+    expect(chart.map(note => note.isSelected)).toEqual([false, false])
+    expect(data.chartObject.value.hard[0].isSelected).toBe(true)
+    expect(preview.classes()).toContain('playing')
+    expect(data.history.canUndo.value).toBe(false)
+  })
+
+  it('選択ノーツのダイアログで左右反転すると、選択したノーツだけを一回のUndoで戻せる', async () => {
+    const data = setup([
+      note({ type: 3, lane: 1, isSelected: true, option: ['2', '1', '3'] }),
+      note({ index: 2, lane: 2 }),
+    ])
+    findButton('ノーツの一括操作').click()
+    await settle()
+    const dialog = document.querySelector('.v-dialog.v-overlay--active')!
+
+    findButton('左右反転', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value).toMatchObject([
+      { type: 4, lane: 5, isSelected: true, option: ['2', '-1', '3'] },
+      { type: 1, lane: 2 },
+    ])
+    expect(data.history.entries.value).toHaveLength(1)
+
+    await key('Escape')
+    await key('z', { ctrlKey: true })
+
+    expect(data.currentChart.value[0]).toMatchObject({
+      type: 3,
+      lane: 1,
+      option: ['2', '1', '3'],
+      isSelected: true,
+    })
+  })
+
+  it('小節メニューで対象範囲を切り替えて反転し、別小節へ伸びるロングの全体を扱う', async () => {
+    const data = setup([
+      note({ type: 2, end: [note({ measure: 1, position: 3, lane: 4 })] }),
+      note({ index: 2, type: 2, measure: 1, lane: 2, isSelected: true, end: [note({ measure: 2, lane: 1 })] }),
+      note({ index: 3, measure: 1, position: 1, lane: 1 }),
+      note({ index: 4, measure: 2, position: 1, lane: 1 }),
+    ], true)
+    data.chartObject.value.hard = [note({ measure: 1, isSelected: true })]
+    const measure = wrapper.findAllComponents(Measure)[1]
+    await measure.get('button').trigger('click')
+    await settle()
+    const menu = document.querySelector('.v-menu.v-overlay--active')!
+    await fillRealInput(realInput('複製先小節', menu), '2')
+
+    findButton('左右反転', menu).click()
+    await settle()
+
+    const chart = data.currentChart.value
+    expect(chart.map(note => note.lane)).toEqual([1, 4, 5, 1])
+    expect(chart[0].end[0].lane).toBe(4)
+    expect(chart[1].end[0]).toMatchObject({ measure: 2, lane: 5 })
+    expect(data.chartObject.value.hard[0].lane).toBe(1)
+    expect(data.history.entries.value).toHaveLength(1)
+
+    realInput('チェック済みのみ対象', menu).click()
+    await settle()
+    findButton('左右反転', menu).click()
+    await settle()
+
+    expect(chart.map(note => note.lane)).toEqual([1, 2, 5, 1])
+    expect(chart[1].end[0].lane).toBe(1)
+    expect(chart.map(note => Boolean(note.isSelected))).toEqual([false, true, false, false])
+    expect(data.history.entries.value).toHaveLength(2)
+  })
+
+  it('挿入フォームのVuetifyセレクトでフリック種別を変えてもoption入力を引き継ぐ', async () => {
+    setup([], true)
+    const select = wrapper.findAllComponents(VSelect).find(select => select.props('label') === 'ノート種別')!
+
+    /** Vuetifyのオーバーレイを開き、表示された種別を選ぶ。 */
+    async function choose(label: string) {
+      await select.get('.v-field').trigger('mousedown', { button: 0 })
+      await settle()
+      const options = document.querySelectorAll('.v-menu.v-overlay--active [role="option"]')
+      const option = [...options].find(item => item.textContent?.trim() === label) as HTMLElement
+      expect(option).toBeDefined()
+      option.click()
+      await settle()
+    }
+
+    await choose('左フリック')
+    await fillRealInput(realInput('width'), '2')
+    await fillRealInput(realInput('offsetNumer'), '1')
+    await fillRealInput(realInput('orbit'), '-0.8')
+    await choose('下フリック')
+
+    expect(select.props('modelValue')).toBe(7)
+    expect(realInput('width').value).toBe('2')
+    expect(realInput('offsetNumer').value).toBe('1')
+    expect(realInput('offsetDenom').value).toBe('')
+    expect(realInput('orbit').value).toBe('-0.8')
   })
 
   it('Deleteは確認だけを開き、Escで閉じても選択を保つ。削除確定は一回でUndoできる', async () => {

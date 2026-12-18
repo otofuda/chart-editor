@@ -36,6 +36,10 @@ export const copyNotesToDifficultyKey: InjectionKey<
   (targetDifficulty: DifficultyString | null, ...targets: NoteData[]) => void
 > = Symbol('copyNotesToDifficulty')
 
+/** 現在難易度の操作元小節に始点があるノーツをまとめて左右反転する。 */
+export const mirrorMeasureNotesKey: InjectionKey<(measure: number, onlySelected: boolean) => void> =
+  Symbol('mirrorMeasureNotes')
+
 /** 挿入ノート情報をセットする */
 export const setAppendNoteInfoKey: InjectionKey<(object: NoteData) => void> =
   Symbol('setAppendNoteInfo')
