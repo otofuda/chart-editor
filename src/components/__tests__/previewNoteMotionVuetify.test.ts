@@ -94,8 +94,9 @@ function note(overrides: Partial<ExtendedNoteData> = {}): ExtendedNoteData {
  * activatorが渡すrefを含め、入力からノーツ要素までの参照の受け渡しを検証する。
  *
  * @param restored 起動時から個別描画をONにする保存値を用意する場合はtrue。
+ * @param chart 検証用に描画する譜面。省略時は速度と軌道が異なる通常ノーツとロングを描画する。
  */
-function setup(restored: boolean) {
+function setup(restored: boolean, chart?: ExtendedNoteData[]) {
   if (restored) {
     localStorage.setItem('chart-editor__simulate-note-motion', 'true')
   }
@@ -106,7 +107,7 @@ function setup(restored: boolean) {
       infoObject: { bpm: 120, beat: 4, offset: 0, version: 2 },
       measureData: measures,
       beatHeight: 100,
-      currentChart: [
+      currentChart: chart ?? [
         note(),
         note({
           index: 2,
@@ -210,5 +211,29 @@ describe('実際のVuetify入力から個別描画までの接続', () => {
     wrapper = undefined
 
     expect(tap.style.transform).toBe('')
+  })
+
+  it.each([
+    { option: ['-1', '1'], left: '0px' },
+    { option: ['-1', '1', ''], left: '0px' },
+    { option: ['-1', '1', '0'], left: '0px' },
+    { option: ['-1', '1', '3'], left: '20px' },
+    { option: ['-1', '1', '', '1.5'], left: '60px' },
+  ])('フリックの到達エフェクトをノーツ本体の位置に表示する ($option)', async ({ option, left }) => {
+    localStorage.setItem('chart-editor__show-keybeam', 'true')
+    localStorage.setItem('chart-editor__show-flick-effect', 'true')
+    const { wrapper: view, start } = setup(false, [
+      note({ type: 3, lane: 2, measure: 1, position: 1, option }),
+    ])
+    const flick = view.getComponent(Note).get<HTMLElement>('.note').element
+
+    await start.trigger('click')
+    // 1小節の1/4に到達する2500msのフレームで比較する。
+    await drawFrame(2500)
+
+    const effect = view.get<HTMLElement>('.flick-effect.-left').element
+    expect(flick.style.left).toBe(left)
+    expect(effect.style.left).toBe(flick.style.left)
+    expect(effect.style.width).toBe(flick.style.width)
   })
 })

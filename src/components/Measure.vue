@@ -82,8 +82,18 @@
           </v-btn>
         </v-list-item>
         <v-list-item class="px-0 mx-2">
-          Option：
-          <v-radio-group v-model="copyOrMoveOnlySelected" hide-details>
+          <v-btn
+            v-if="mirrorMeasureNotes"
+            color="primary"
+            variant="text"
+            prepend-icon="mdi-flip-horizontal"
+            @click="mirrorAll"
+          >
+            左右反転
+          </v-btn>
+        </v-list-item>
+        <v-list-item class="px-0 mx-2">
+          <v-radio-group v-model="onlySelected" hide-details>
             <v-radio label="すべてのノーツを対象" :value="false"></v-radio>
             <v-radio label="チェック済みのみ対象" :value="true"></v-radio>
           </v-radio-group>
@@ -119,7 +129,7 @@ import { type DifficultyString, type ExtendedNoteData, type Measure } from '@/ty
 import Note from './Note.vue'
 import {
   deleteNotesKey, appendNotesKey, showSnackbarKey, getMovedNoteKey, copyNotesToDifficultyKey,
-  chartHistoryKey,
+  chartHistoryKey, mirrorMeasureNotesKey,
 } from '@/composables/injectionKeys'
 
 const props = defineProps<{
@@ -133,12 +143,15 @@ const appendNotes = inject(appendNotesKey)!
 const showSnackbar = inject(showSnackbarKey)!
 const getMovedNote = inject(getMovedNoteKey)!
 const copyNotesToDifficulty = inject(copyNotesToDifficultyKey)!
+/** 小節の始点を基準とした左右反転を、選択ノーツと共通の処理に渡す。 */
+const mirrorMeasureNotes = inject(mirrorMeasureNotesKey, null)
 const history = inject(chartHistoryKey, null)
 
 const difficulties = ['raku', 'easy', 'normal', 'hard', 'extra'] as DifficultyString[]
 const copyToDifficulty = ref<DifficultyString>(props.currentDifficulty ?? 'easy')
 const copyToMeasure = ref(0)
-const copyOrMoveOnlySelected = ref(false) // チェック済みのみ複製・移動するか
+/** 現在の小節の対象範囲を複製・移動・反転で共有する。既定は小節内の全ノーツ。 */
+const onlySelected = ref(false)
 
 const notesList = computed(() => props.notes ?? [])
 
@@ -156,7 +169,9 @@ function clearAll() {
 function doCopyAll() {
   let targets = notesList.value.filter(note => note.type !== 2)
   // チェック済みのみ複製する場合のフィルター
-  if (copyOrMoveOnlySelected.value) targets = targets.filter(note => note.isSelected)
+  if (onlySelected.value) {
+    targets = targets.filter(note => note.isSelected)
+  }
   if ((props.currentDifficulty ?? 'easy') === copyToDifficulty.value) {
     appendNotes(...targets.map(note => getMovedNote({ ...note }, copyToMeasure.value)))
     showSnackbar(`対象の${targets.length}ノーツに対して、${props.measure.measure}小節 => ${copyToMeasure.value}小節へ複製処理を行いました（ロングノーツを除く）`)
@@ -170,7 +185,9 @@ function doCopyAll() {
 function doMoveAll() {
   let targets = notesList.value.filter(note => note.type !== 2)
   // チェック済みのみ移動する場合のフィルター
-  if (copyOrMoveOnlySelected.value) targets = targets.filter(note => note.isSelected)
+  if (onlySelected.value) {
+    targets = targets.filter(note => note.isSelected)
+  }
   const idx = targets.map(note => note.index)
   if ((props.currentDifficulty ?? 'easy') === copyToDifficulty.value) {
     appendNotes(...targets.map(note => getMovedNote({ ...note }, copyToMeasure.value)))
@@ -209,6 +226,11 @@ function moveAll() {
 const dispNotes = computed(() =>
   notesList.value.filter(note => note.type !== 2 && !(note.type === 90 && note.option[0] === '2'))
 )
+
+/** 複製先の指定から独立して、メニューを開いた小節のノーツを反転する。 */
+function mirrorAll(): void {
+  mirrorMeasureNotes?.(props.measure.measure, onlySelected.value)
+}
 </script>
 
 <style lang="scss" scoped>

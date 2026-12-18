@@ -33,6 +33,26 @@ function setup() {
 }
 
 describe('useSelection', () => {
+  it('配置済みフリックの種別を一括変更しても、それぞれの横オフセットと任意のoptionを引き継ぐ', () => {
+    const chartData = useChartData()
+    const selection = useSelection(chartData, vi.fn())
+    const options = [['-1', '1', '3', '', '-0.5', '追加項目'], ['2', '', '', '1.5']]
+    chartData.chartObject.value.easy = [
+      makeNote({ type: 3, index: 1, isSelected: true, option: options[0] }),
+      makeNote({ type: 6, index: 2, isSelected: true, option: options[1] }),
+    ]
+
+    selection.selectionChangeType(7)
+
+    expect(chartData.currentChart.value.map(note => note.type)).toEqual([7, 7])
+    expect(chartData.currentChart.value.map(note => note.option)).toEqual(options)
+    expect(chartData.history.entries.value).toHaveLength(1)
+
+    chartData.history.undo()
+    expect(chartData.currentChart.value.map(note => note.type)).toEqual([3, 6])
+    expect(chartData.currentChart.value.map(note => note.option)).toEqual(options)
+  })
+
   it('全選択は条件やTypeに関係なく現在の難易度のルートだけを選び、参照と履歴を保つ', () => {
     const { chartData, selection } = setup()
     const child = makeNote({ isSelected: false })

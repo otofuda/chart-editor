@@ -48,6 +48,41 @@ export function getOtofudaMismatchWarnings(
 }
 
 /**
+ * 確定済み譜面で重複する組み合わせを、左右反転の事前検証と通常の重複チェックで共有する。
+ * ロングの中点・終点も照合できるよう、比較する二つのノーツは呼び出し元で指定する。
+ */
+export function notesConflict(note: NoteData, target: NoteData): boolean {
+  if (
+    target.measure !== note.measure ||
+    target.lane !== note.lane ||
+    target.position / target.split !== note.position / note.split
+  ) {
+    return false
+  }
+
+  // テクスチャは装飾なので、重ねてOK
+  if (target.type === 94 || note.type === 94) {
+    return false
+  }
+
+  if (target.type === note.type) {
+    return true
+  }
+
+  // 制御オブジェクト、区切り線、音札は、既存の組み合わせでは同時に置ける。
+  const controls = [1, 92, 93, 96, 97, 98]
+  const dividers = [1, 3, 4]
+
+  return !(
+    (controls.includes(target.type) && controls.includes(note.type)) ||
+    (target.type === 95 && dividers.includes(note.type)) ||
+    (note.type === 95 && dividers.includes(target.type)) ||
+    (target.type === 5 && note.type === 2) ||
+    (target.type === 2 && note.type === 5)
+  )
+}
+
+/**
  * ノートが重複しているか検査し、重複数を返す純粋関数
  * @param note - 検査するノート
  * @param currentChart - 現在の譜面のノート配列
@@ -64,54 +99,8 @@ export function isDuplicated(
   const posValue = note.position / note.split
   let cnt = 0
 
-  comparators.forEach((target: ExtendedNoteData) => {
-    // 同じ音符位置かつ同じレーンのノーツを検査
-    if (
-      target.measure === note.measure &&
-      target.lane === note.lane &&
-      target.position / target.split === posValue
-    ) {
-      // テクスチャの重複は許容
-      if (target.type === 94 || note.type === 94) return
-
-      // [通常|譜面停止|瞬間移動|LED制御|拍子変化|BPM変化]どうし
-      // (ただし同じTypeでない)の重複は許容
-      if (
-        [1, 92, 93, 96, 97, 98].includes(target.type) &&
-        [1, 92, 93, 96, 97, 98].includes(note.type) &&
-        target.type !== note.type
-      ) return
-
-      // 左フリックと区切り線の重複は許容
-      if (
-        [3, 95].includes(target.type) &&
-        [3, 95].includes(note.type) &&
-        target.type !== note.type
-      ) return
-
-      // 右フリックと区切り線の重複は許容
-      if (
-        [4, 95].includes(target.type) &&
-        [4, 95].includes(note.type) &&
-        target.type !== note.type
-      ) return
-
-      // 通常と区切り線の重複は許容
-      if (
-        [1, 95].includes(target.type) &&
-        [1, 95].includes(note.type) &&
-        target.type !== note.type
-      ) return
-
-      // 音札ノーツとLN始点の重複は許容
-      if (
-        (target.type === 5 && note.type === 2) ||
-        (target.type === 2 && note.type === 5)
-      ) return
-
-      // 対象自身は除外
-      if (target.index === note.index) return
-
+  comparators.forEach(target => {
+    if (target.index !== note.index && notesConflict(note, target)) {
       cnt++
     }
   })
@@ -200,6 +189,7 @@ export function getValidatedOptions(note: NoteData): string[] {
 
   // 不明なtypeでも入力済みの値と添字を保持し、Stringの配列として返す。
   const { defaults = [], required = 0 } = optionDefaults[type] ?? {}
+  // 末尾の分母は省略を保ち、同じ譜面を保存し直したときの本体での横位置を維持する。
   while (option.length > required && option.at(-1) === '') option.pop()
   return Array.from({ length: Math.max(required, option.length) }, (_, index) =>
     option[index] === undefined || option[index] === ''

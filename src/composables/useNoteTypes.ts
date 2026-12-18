@@ -35,6 +35,11 @@ export const noteTypes: NoteTypeEntry[] = [
   { title: 'コメント', value: 100 },
 ]
 
+/** 幅・位置・スピード・軌道のオプション配列を共有する上下左右のフリック種別かを判定する。 */
+export function isFlickNoteType(type: number): boolean {
+  return [3, 4, 6, 7].includes(type)
+}
+
 /**
  * ノートタイプに対応するオプション定義を返す
  * @param note - オプション定義を取得するノート
@@ -52,7 +57,7 @@ export function noteOptions(note: NoteData): NoteTypesOption[] {
       { label: 'curve', type: 'text', desc: 'String型｜親からの曲線補間 (linear, ease, easeIn, easeOut)' },
       { label: 'width', type: 'number', desc: 'Float型｜中心を基点とした横幅(単位：1レーンの幅)' },
     ]
-  else if ([3, 4, 6, 7].includes(note.type))
+  else if (isFlickNoteType(note.type))
     return [
       { label: 'width', type: 'number', desc: 'String型｜中心を基点とした横幅(単位：1レーンの幅)' },
       { label: 'offsetNumer', type: 'number', desc: 'String型｜右側へのオフセット分数の分子' },

@@ -11,6 +11,16 @@ function setup() {
   return { chartData, fileIO, showSnackbar }
 }
 
+/** ダウンロード用に作られたBlobを、保存JSONとして検証できる文字列にする。 */
+function readSavedText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+}
+
 describe('useFileIO', () => {
   it('一括変更した空欄は保存時に補完され、編集中のoptionは保持する', async () => {
     const { chartData, fileIO, showSnackbar } = setup()
@@ -43,15 +53,90 @@ describe('useFileIO', () => {
 
     try {
       fileIO.saveFile()
-      const text = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsText(createObjectURL.mock.calls[0][0])
-      })
+      const text = await readSavedText(createObjectURL.mock.calls[0][0])
 
       expect(JSON.parse(text).easy[0].option).toEqual(['-1', '2', '4', '1', '0.5'])
       expect(chartData.currentChart.value[0].option).toEqual(option)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('反転したフリックの保存JSONに、本体が鏡像位置を復元できる分数を出力する', async () => {
+    const { chartData, fileIO, showSnackbar } = setup()
+    const chart = [
+      { type: 3, lane: 2 as const, position: 1, option: ['-1', '1', '3', '1.5', '0.8'] },
+      { type: 6, lane: 4 as const, position: 2, option: ['2', '-1'] },
+    ].map((note, index) => ({
+      ...note,
+      index,
+      measure: 0,
+      split: 4,
+      end: [],
+      isSelected: true,
+    }))
+    chartData.chartObject.value.easy = chart
+    const original = structuredClone(chart)
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:test')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      fileIO.saveFile()
+      useSelection(chartData, showSnackbar).selectionMirror()
+      fileIO.saveFile()
+      const before = JSON.parse(await readSavedText(createObjectURL.mock.calls[0][0])).easy
+      const after = JSON.parse(await readSavedText(createObjectURL.mock.calls[1][0])).easy
+
+      expect(after).toEqual([
+        { type: 4, lane: 4, measure: 0, position: 1, split: 4, end: [], option: ['-1', '-1', '3', '1.5', '-0.8'] },
+        { type: 6, lane: 2, measure: 0, position: 2, split: 4, end: [], option: ['2', '-1'] },
+      ])
+
+      for (let index = 0; index < before.length; index++) {
+        const source = before[index]
+        const mirrored = after[index]
+        // ChartParserの描画座標と判定エフェクトが参照する中心座標。
+        const center = source.lane + (source.option.length >= 3 ? Number(source.option[1]) / Number(source.option[2]) : 0)
+        const reflectedCenter = mirrored.lane + (mirrored.option.length >= 3 ? Number(mirrored.option[1]) / Number(mirrored.option[2]) : 0)
+
+        expect(reflectedCenter).toBeCloseTo(6 - center)
+        expect(mirrored.option[0]).toBe(original[index].option[0])
+      }
+      expect(chartData.currentChart.value[1].option).toEqual(['2', '-1'])
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('分子だけ指定された既存のフリックとテクスチャを、無編集で開いて保存しても分母を追加しない', async () => {
+    const { fileIO } = setup()
+    const notes = [
+      { type: 3, option: ['-1', '1'] },
+      { type: 90, option: ['4', '-1', '-2'] },
+      { type: 94, option: ['texture/test.png', '1', '0.25', '1'] },
+    ].map((note, position) => ({
+      ...note,
+      lane: 2,
+      measure: 0,
+      position,
+      split: 4,
+      end: [],
+    }))
+    const file = new File([JSON.stringify({ easy: notes })], 'legacy.json', { type: 'application/json' })
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:test')
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = createObjectURL })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      fileIO.readFile(file)
+      await vi.waitFor(() => expect(fileIO.isLoaded.value).toBe(true))
+      fileIO.saveFile()
+      const saved = JSON.parse(await readSavedText(createObjectURL.mock.calls[0][0]))
+
+      expect(saved.easy).toEqual(notes)
     } finally {
       vi.restoreAllMocks()
       vi.unstubAllGlobals()
@@ -103,12 +188,7 @@ describe('useFileIO', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     try {
       fileIO.saveFile()
-      const text = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsText(createObjectURL.mock.calls[0][0])
-      })
+      const text = await readSavedText(createObjectURL.mock.calls[0][0])
       const saved = JSON.parse(text)
       expect(saved.normal[0]).toMatchObject({ lane: -1, end: [] })
       expect(saved.normal[1].option).toEqual(['1', '1.5'])

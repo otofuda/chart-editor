@@ -135,6 +135,7 @@ function send(
     placeNotes: vi.fn(),
     appendNotes: vi.fn(),
     selectAll: vi.fn(),
+    clearSelection: vi.fn(),
     deleteSelection: vi.fn(),
     escape: vi.fn(),
     help: vi.fn(),
@@ -169,12 +170,23 @@ describe('編集ショートカットの競合と実行条件', () => {
     ['Enter', { metaKey: true }, 'appendNotes'],
     ['a', { ctrlKey: true }, 'selectAll'],
     ['a', { metaKey: true }, 'selectAll'],
+    ['A', { shiftKey: true }, 'clearSelection'],
     ['s', { metaKey: true }, 'saveBackup'],
   ] as const)('%s %jで%sを一回実行する', (key, init, action) => {
     const { actions, event } = send(key, init)
     expect(actions[action]).toHaveBeenCalledOnce()
     expect(Object.values(actions).reduce((sum, mock) => sum + mock.mock.calls.length, 0)).toBe(1)
     expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('Shift+Aはドラッグ中の押下も、長押しによる繰り返しも実行しない', () => {
+    const drag = send('A', { shiftKey: true }, undefined, { isDragging: () => true })
+    const repeat = send('A', { shiftKey: true, repeat: true })
+
+    expect(drag.event.defaultPrevented).toBe(false)
+    expect(drag.actions.clearSelection).not.toHaveBeenCalled()
+    expect(repeat.event.defaultPrevented).toBe(true)
+    expect(repeat.actions.clearSelection).not.toHaveBeenCalled()
   })
 
   it.each([

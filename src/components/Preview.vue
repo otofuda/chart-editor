@@ -460,6 +460,7 @@ import { readLegacyNumber, usePersistedRef, writeLegacyNumber } from '@/composab
 import { noteDragKey, useNoteDrag } from '@/composables/useNoteDrag'
 import { shortcutTitle } from '@/composables/useEditorShortcuts'
 import { hasMovableLane, noteBottom } from '@/composables/noteMovement'
+import { getNoteOffsetPixels } from '@/composables/noteGeometry'
 import { createPreviewNoteMotion, motionSourceKey } from '@/composables/usePreviewNoteMotion'
 import {
   capturePreviewZoomAnchor,
@@ -859,15 +860,13 @@ function setNoteEvents(offset: number) {
         const effectDOM = document.createElement('div')
         effectDOM.classList.add('flick-effect', event.handMove)
         keybeams.value.appendChild(effectDOM)
-        // 座標計算
-        const left = (event.noteObject.lane - 1) * 60 + 30
-        let offset = 0
-        let width = Number(event.noteObject.option[0]) || 3
-        if (event.noteObject.option[1] && event.noteObject.option[2]) {
-          offset = (Number(event.noteObject.option[1]) / Number(event.noteObject.option[2])) * 60
-        }
-        if (width === -1) width = 3
-        effectDOM.style.left = `${left - (width / 2) * 60 + offset}px`
+        // ノーツの描画と同じオフセットを使い、到達位置にエフェクトを重ねる。
+        const { lane, option } = event.noteObject
+        const center = (lane - 1) * 60 + 30
+        const offset = getNoteOffsetPixels(option, 1)
+        const optionWidth = Number(option[0]) || 3
+        const width = optionWidth === -1 ? 3 : optionWidth
+        effectDOM.style.left = `${center - (width / 2) * 60 + offset}px`
         effectDOM.style.width = `${60 * width}px`
         // 消えるタイマーのセット
         eventIds.value.push(setTimeout(() => effectDOM.remove(), 250) as unknown as number)

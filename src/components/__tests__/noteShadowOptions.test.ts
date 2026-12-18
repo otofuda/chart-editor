@@ -10,6 +10,8 @@ import {
 } from '@/composables/injectionKeys'
 import NoteShadow from '../NoteShadow.vue'
 import Note from '../Note.vue'
+import { planNoteMirror } from '@/composables/noteMirror'
+import { getMotionOffset, getNoteMotion } from '@/composables/usePreviewNoteMotion'
 
 /** テストごとの差分だけを指定して、描画検証用のノーツを作成する。 */
 function createNote(overrides: Partial<ExtendedNoteData> = {}): ExtendedNoteData {
@@ -141,6 +143,52 @@ afterEach(() => {
 })
 
 describe('NoteShadow の option 配列解釈', () => {
+  it.each([
+    { type: 3, option: ['2', '1', '3', '1.5', '0.8'] },
+    { type: 4, option: ['-1', '-2', '5', '0.5', '-1'] },
+    { type: 6, option: ['-1', '1'] },
+    { type: 7, option: ['', '', '', '', '-2'] },
+    { type: 90, option: ['3', '-1', '1', '3', '0.5', '-0.5'] },
+  ])('type $type の反転前後で配置済みノーツ、シャドーとプレビュー軌道が鏡像になる', ({ type, option }) => {
+    const source = createNote({ type, option })
+    const result = planNoteMirror([source], [source])
+
+    if ('error' in result) {
+      throw new Error(result.error)
+    }
+
+    const reflected = { ...source, ...result.changes[0].value }
+
+    for (const draw of [mountNote, mountShadow]) {
+      const original = draw(source)
+      const style = original.get<HTMLElement>('.note').element.style
+      const width = parseFloat(style.width)
+      const center = parseFloat(style.left) + width / 2
+      original.unmount()
+      const after = draw(reflected)
+      const reflectedStyle = after.get<HTMLElement>('.note').element.style
+      const reflectedWidth = parseFloat(reflectedStyle.width)
+      const reflectedCenter = parseFloat(reflectedStyle.left) + reflectedWidth / 2
+
+      expect(reflectedWidth).toBe(width)
+      expect(center + reflectedCenter).toBeCloseTo(draw === mountShadow ? 420 : 300)
+
+      const motion = getMotionOffset({ bottom: 50, left: center, width, ...getNoteMotion(source)! }, 25, 0.1)
+      const reflectedMotion = getMotionOffset({
+        bottom: 50,
+        left: reflectedCenter,
+        width: reflectedWidth,
+        ...getNoteMotion(reflected)!,
+      }, 25, 0.1)
+
+      expect(center + motion.x + reflectedCenter + reflectedMotion.x).toBeCloseTo(draw === mountShadow ? 420 : 300)
+      expect(reflectedMotion.y).toBe(motion.y)
+
+      after.unmount()
+      wrapper = undefined
+    }
+  })
+
   it.each([
     ['左フリック初期値', { type: 3, option: ['-1'] }],
     ['右フリック幅・オフセット指定', { type: 4, option: ['3', '1', '2'] }],

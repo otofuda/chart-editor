@@ -1,6 +1,7 @@
 import { inject, onBeforeUnmount, type InjectionKey } from 'vue'
 import type { NoteData } from 'chart-types'
 import { generateHoldSvgPaths, type CurveType } from './useNoteTypes'
+import { getNoteMotionOptionIndices } from './noteGeometry'
 
 /** 画面端での出入りが途切れないよう、可視判定に含める上下の余白（px）。 */
 const VIEWPORT_MARGIN = 64
@@ -86,27 +87,13 @@ export function getNoteMotion(note: NoteData, endpoint = false) {
   const type = dummy ? Number(note.option[0]) : note.type
   const offset = dummy ? 1 : 0
 
-  let speedIndex: number
-  let orbitIndex: number | undefined
+  const indices = getNoteMotionOptionIndices(type)
 
-  if ([1, 2, 89].includes(type)) {
-    speedIndex = 0
-    orbitIndex = 1
-  } else if ([3, 4, 6, 7].includes(type)) {
-    speedIndex = 3
-    orbitIndex = 4
-  } else if (type === 5) {
-    speedIndex = 0
-  } else if (type === 94) {
-    speedIndex = 5
-    orbitIndex = 6
-  } else if (type === 95) {
-    speedIndex = 1
-    orbitIndex = 2
-  } else {
+  if (!indices) {
     return null
   }
 
+  const { speedIndex, orbitIndex } = indices
   let speed = finiteOption(note.option[speedIndex + offset], 1)
 
   if (endpoint && speed <= 0) {

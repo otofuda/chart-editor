@@ -83,6 +83,27 @@ describe('useNoteEditor - ノーツ種別変更時のオプションリセット
     expect(editor.appendNote.value.type).toBe(96)
     expect(editor.appendNote.value.option).toEqual(['255', '81', '81'])
   })
+
+  it('全方向のフリックへ切り替えても、入力中の空欄を含むoption配列が残る', () => {
+    const { editor } = setup()
+    editor.changeAppendNoteType(3)
+    editor.appendNote.value.option = ['-1', '', '3', '1.5', '-0.8', 'ext']
+    const option = editor.appendNote.value.option
+
+    for (const type of [4, 6, 7, 3]) {
+      editor.changeAppendNoteType(type)
+
+      expect(editor.appendNote.value.type).toBe(type)
+      expect(editor.appendNote.value.option).toBe(option)
+      expect(editor.appendNote.value.option).toEqual(['-1', '', '3', '1.5', '-0.8', 'ext'])
+    }
+
+    editor.changeAppendNoteType(96)
+    expect(editor.appendNote.value.option).toEqual(['255', '81', '81'])
+
+    editor.changeAppendNoteType(7)
+    expect(editor.appendNote.value.option).toEqual(['-1'])
+  })
 })
 
 describe('useNoteEditor - 全難易度同時挿入', () => {
