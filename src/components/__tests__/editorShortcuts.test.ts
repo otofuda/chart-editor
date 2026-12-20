@@ -667,6 +667,105 @@ describe('画面からショートカットで編集する', () => {
     expect(data.currentChart.value[0].isSelected).toBe(false)
   })
 
+  it.each(['停止ボタン', 'Space', 'Esc'])('EOFの表示を保持し、%sで編集に戻ると再生倍率を変更できる', async stopWith => {
+    // 選択肢にない保存値は捨て、実際のVuetifyメニューから2.00xを選ぶ。
+    localStorage.setItem('chart-editor__playback-rate', '1.8')
+    localStorage.setItem('chart-editor__show-keybeam', 'true')
+    localStorage.setItem('chart-editor__simulate-led', 'true')
+    const data = setup([
+      note({ isSelected: true, measure: 1, position: 3 }),
+      note({ index: 2, type: 99, lane: -1, measure: 1, position: 4 }),
+      note({ index: 3, measure: 1, position: 4, lane: 2 }),
+      note({ index: 4, type: 96, lane: -1, measure: 1, position: 4, option: ['32', '64', '128'] }),
+      note({ index: 5, measure: 1, position: 5 }),
+      note({ index: 6, type: 96, lane: -1, measure: 2, option: ['0', '0', '0'] }),
+    ], true)
+    const preview = wrapper.getComponent(Preview)
+    const select = preview.findAllComponents(VSelect).find(item => item.props('label') === '再生倍率')!
+    const originalChart = JSON.stringify(data.chartObject.value)
+    const content = preview.get<HTMLElement>('.preview-content')
+    const download = vi.fn((_blob: Blob) => 'blob:preview-rate-test')
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = download
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const save = findButton('名前をつけて保存')
+    save.click()
+
+    /** 開いたセレクトのオーバーレイから倍率を選択する。 */
+    async function chooseRate(label: string) {
+      await select.get('.v-field').trigger('mousedown', { button: 0 })
+      await settle()
+      const option = [...document.querySelectorAll<HTMLElement>('.v-overlay--active [role="option"]')]
+        .find(item => item.textContent?.trim() === label)
+      expect(option).toBeDefined()
+      option?.click()
+      await settle()
+    }
+
+    expect(select.text()).toContain('1.00x')
+    await chooseRate('2.00x')
+    expect(select.text()).toContain('2.00x')
+    expect(localStorage.getItem('chart-editor__playback-rate')).toBe('2')
+    save.click()
+
+    // 2倍速でEOFを通過するフレームを実行し、EOF以後のノーツとLEDを除く。
+    let now = 0
+    let frameId = 0
+    const frames = new Map<number, FrameRequestCallback>()
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback)
+      return frameId
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+
+    await key(' ')
+    expect(select.props('disabled')).toBe(true)
+    expect(frames.size).toBeGreaterThan(0)
+    now = 1650
+    const callbacks = [...frames.values()]
+    frames.clear()
+    callbacks.forEach(callback => callback(now))
+    await settle()
+
+    expect(preview.classes()).toContain('playing')
+    expect(content.element.style.transform).toBe('translate3d(0, 600px, 0)')
+    expect(preview.get('.combo strong').text()).toBe('2')
+    expect(preview.get<HTMLElement>('.led.left').element.style.background).toBe('rgb(32, 64, 128)')
+    expect(select.props('disabled')).toBe(true)
+    expect(JSON.stringify(data.chartObject.value)).toBe(originalChart)
+
+    if (stopWith === '停止ボタン') {
+      const stop = preview.findAll('button').find(item => item.text().endsWith('停止'))!
+      await stop.trigger('click')
+    } else {
+      await key(stopWith === 'Space' ? ' ' : 'Escape')
+    }
+    await vi.advanceTimersByTimeAsync(50)
+
+    expect(preview.classes()).not.toContain('playing')
+    expect(content.element.style.transform).toBe('')
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 250, behavior: 'auto' })
+    expect(data.currentChart.value[0].isSelected).toBe(true)
+    expect(select.props('disabled')).toBe(false)
+
+    await chooseRate('1.00x')
+    expect(select.text()).toContain('1.00x')
+    expect(localStorage.getItem('chart-editor__playback-rate')).toBe('1')
+
+    const reading = Promise.all(download.mock.calls.map(([blob]) => new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })))
+    await vi.advanceTimersByTimeAsync(10)
+    const saved = await reading
+    expect(saved).toHaveLength(2)
+    expect(saved[1]).toBe(saved[0])
+  })
+
   it('実際のダイアログ内でもCmd+Sでバックアップし、?でガイドの追加説明を表示する', async () => {
     const data = setup([note()])
 

@@ -13,13 +13,15 @@ const measures: Measure[] = [{
 const build = (notes: ExtendedNoteData[]) => buildPreviewEvents(notes, measures, 'default-led')
 const branch = () => note({ type: 2, end: [note({ position: 1 }), note({ position: 3 })] })
 
-function setupPlayback(settings = { beam: true, sound: true, endSound: true }) {
+/** 発音・コンボ・キービームの結果を観測できるイベントプレーヤーを作る。 */
+function setupPlayback(settings = { beam: true, sound: true, endSound: true }, playbackRate = 1) {
   const elements = Array.from({ length: 6 }, () => document.createElement('div'))
   const playSound = vi.fn()
   const onEvent = vi.fn()
   const onPastEvent = vi.fn()
   const onSeek = vi.fn()
   const controller = createPreviewEventPlayer({
+    playbackRate,
     getKeybeams: () => elements,
     isShowKeybeam: () => settings.beam,
     isPlayKeySound: () => settings.sound,
@@ -84,11 +86,44 @@ describe('buildPreviewEvents', () => {
     expect(events[600].color).toBe('rgb(0,0,128)')
     expect(events[850].color).toBe('default-led')
   })
+
+  it('WARP内のEOFで、同時刻のノーツやLEDを位置で区別し分岐ロングを打ち切る', () => {
+    const warp = { ...measures[0], measure: 1, measureReachTime: 1100, measureLength: 0 }
+    const afterWarp = { ...warp, measure: 2, measureLength: 1000 }
+    const events = buildPreviewEvents([
+      note({ type: 2, end: [note({ measure: 1, position: 2 }), note({ measure: 2 })] }),
+      note({ measure: 1, position: 2, lane: 2 }),
+      note({ measure: 1, position: 3, lane: 3 }),
+      note({ measure: 1, position: 2, type: 96, option: ['32', '64', '128'] }),
+      note({ measure: 2, type: 96, option: ['0', '0', '0'] }),
+      note({ measure: 2, position: 1, lane: 4 }),
+    ], [...measures, warp, afterWarp], 'default-led', { measure: 1, fraction: 0.5, time: 1100, position: 600 })
+
+    expect(events[100].hold).toEqual([[1, 1000]])
+    expect(events[1100]).toMatchObject({ count: 2, endSound: true, lane: [2], color: 'rgb(32,64,128)' })
+    expect(Object.keys(events)).toEqual(['100', '1100'])
+  })
 })
 
 describe('プレビュー再生', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
+
+  it.each([0.5, 1, 2])('%sxの終了フレームで、実時間の遅れに応じて発音だけを省く', rate => {
+    const settings = { beam: true, sound: true, endSound: true }
+    const recent = setupPlayback(settings, rate)
+    const stale = setupPlayback(settings, rate)
+    const events = build([note({ position: 2 })])
+    recent.player.start(events, 0)
+    stale.player.start(events, 0)
+
+    recent.player.update(600, 49 * rate)
+    stale.player.update(600, 51 * rate)
+
+    expect(recent.playSound).toHaveBeenCalledOnce()
+    expect(stale.playSound).not.toHaveBeenCalled()
+    expect(stale.onPastEvent).toHaveBeenCalledWith(expect.objectContaining({ count: 1 }))
+  })
 
   it('分岐の短い終点では消灯せず、最長の終点で消灯する', () => {
     const { elements, player, advance } = setupPlayback()

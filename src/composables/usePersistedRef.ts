@@ -1,8 +1,11 @@
 import { ref, watch, type Ref } from 'vue'
 
-type NumberRange = {
+/** 設定ごとに連続値の範囲や、選択肢にある値を指定できる。 */
+type NumberConstraints = {
   min?: number
   max?: number
+  /** 指定時は配列内にある数値だけを読み書きする。 */
+  values?: readonly number[]
 }
 
 /**
@@ -13,20 +16,21 @@ export function usePersistedRef(key: string, initialValue: boolean): Ref<boolean
 export function usePersistedRef(
   key: string,
   initialValue: number,
-  range?: NumberRange,
+  constraints?: NumberConstraints,
 ): Ref<number>
 export function usePersistedRef(
   key: string,
   initialValue: boolean | number,
-  range: NumberRange = {},
+  constraints: NumberConstraints = {},
 ): Ref<boolean> | Ref<number> {
   function isValid(value: unknown): value is boolean | number {
     if (typeof initialValue === 'boolean') return typeof value === 'boolean'
     return (
       typeof value === 'number' &&
       Number.isFinite(value) &&
-      (range.min === undefined || value >= range.min) &&
-      (range.max === undefined || value <= range.max)
+      (constraints.min === undefined || value >= constraints.min) &&
+      (constraints.max === undefined || value <= constraints.max) &&
+      (constraints.values === undefined || constraints.values.includes(value))
     )
   }
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { NoteData } from 'chart-types'
 import type { Measure } from '../../types'
-import { createPreviewPlayback, getPreviewPosition } from '../usePreviewPlayback'
+import { createPreviewPlayback, getPreviewEnd, getPreviewPosition } from '../usePreviewPlayback'
 import { useChartData } from '../useChartData'
 
 const measures: Measure[] = Array.from({ length: 6 }, (_, measure) => ({
@@ -17,13 +18,32 @@ class AudioTrack extends EventTarget {
   error = null
   preload = ''
   volume = 1
+  playbackRate = 1
+  preservesPitch = false
+  paused = true
+  ended = false
   time = 0
   get currentTime() { return this.time }
-  set currentTime(value: number) { this.time = value; this.seeking = true }
+  set currentTime(value: number) {
+    this.time = value
+    this.seeking = true
+    this.ended = false
+  }
   load = vi.fn()
-  pause = vi.fn()
-  play = vi.fn(() => Promise.resolve())
+  pause = vi.fn(() => { this.paused = true })
+  play = vi.fn(() => {
+    this.paused = false
+    return Promise.resolve()
+  })
   seeked() { this.seeking = false; this.dispatchEvent(new Event('seeked')) }
+
+  /** ブラウザーと同じ順序で、最終時刻を更新してから終了を通知する。 */
+  finish() {
+    this.time = this.duration
+    this.paused = true
+    this.ended = true
+    this.dispatchEvent(new Event('ended'))
+  }
 }
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
@@ -382,7 +402,7 @@ describe('音源を基準にしたプレビュー再生', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it.each(['ended', 'error', 'emptied'])('%sで音源と描画を終了する', async event => {
+  it.each(['error', 'emptied'])('%sで音源と描画を終了する', async event => {
     const s = setup()
     await s.start()
     frame(2000)
@@ -399,9 +419,10 @@ describe('音源を基準にしたプレビュー再生', () => {
     await s.start()
     frame(12000)
     expect(s.audio.play).not.toHaveBeenCalled()
-    expect(s.onFrame).toHaveBeenLastCalledWith(12000)
+    expect(s.onFrame).toHaveBeenLastCalledWith(12000, 0)
     expect(s.onEnd).toHaveBeenCalledOnce()
-    expect(s.playback.phase).toBe('idle')
+    expect(s.playback.phase).toBe('ended')
+    expect(frames.size).toBe(0)
   })
 
   it('再生中のオフセット調整で延びた譜面末尾まで再生を継続する', async () => {
@@ -414,8 +435,158 @@ describe('音源を基準にしたプレビュー再生', () => {
     expect(s.playback.phase).toBe('playing')
     expect(s.onEnd).not.toHaveBeenCalled()
     frame(1500)
-    expect(s.onFrame).toHaveBeenLastCalledWith(14000)
+    expect(s.onFrame).toHaveBeenLastCalledWith(14000, 0)
     expect(s.onEnd).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('EOFで楽曲を再生したまま停止位置を描画する（楽曲の自然終了=%s）', async naturallyEnds => {
+    const s = setup()
+    await s.start({ getEndTime: () => 2750 })
+    frame(2000)
+    await flush()
+    s.audio.pause.mockClear()
+
+    s.audio.time = 0.77
+    frame()
+
+    expect(s.onFrame).toHaveBeenLastCalledWith(2750, 20)
+    expect(s.playback.phase).toBe('ended')
+    expect(s.onEnd).toHaveBeenCalledOnce()
+    expect(s.audio.paused).toBe(false)
+    expect(s.audio.pause).not.toHaveBeenCalled()
+    expect(frames.size).toBe(0)
+
+    const frameCount = s.onFrame.mock.calls.length
+    if (naturallyEnds) {
+      s.audio.finish()
+      expect(s.audio.pause).not.toHaveBeenCalled()
+    }
+    frame(60000)
+
+    expect(s.onFrame).toHaveBeenCalledTimes(frameCount)
+    expect(s.onEnd).toHaveBeenCalledOnce()
+    expect(s.playback.phase).toBe('ended')
+    s.playback.stop()
+    expect(s.audio.paused).toBe(true)
+    expect(s.playback.phase).toBe('idle')
+  })
+
+  it('短い楽曲の終了時に最後の音源時刻から無音で進み、EOFで一度だけ終了する', async () => {
+    const s = setup()
+    s.audio.duration = 0.7
+    await s.start({ playbackRate: 2, getEndTime: () => 4000 })
+    frame(1000)
+    await flush()
+    s.audio.time = 0.65
+    frame()
+    expect(s.onFrame).toHaveBeenLastCalledWith(2650)
+
+    s.audio.finish()
+    frame(100)
+    expect(s.onFrame).toHaveBeenLastCalledWith(2900)
+    expect(s.onEnd).not.toHaveBeenCalled()
+    expect(s.playback.phase).toBe('playing')
+
+    s.audio.dispatchEvent(new Event('ended'))
+    frame(550)
+    expect(s.onFrame).toHaveBeenLastCalledWith(4000, 0)
+    expect(s.onEnd).toHaveBeenCalledOnce()
+    expect(frames.size).toBe(0)
+  })
+
+  it('楽曲より後の小節を指定しても、シークをせず同じカウントインから開始する', async () => {
+    const s = setup()
+    s.audio.duration = 1.5
+    await s.start({ startMeasure: 2, playbackRate: 0.5 })
+    frame(3998)
+    expect(s.onFrame).toHaveBeenLastCalledWith(3999)
+
+    frame(2)
+    expect(s.onFrame).toHaveBeenLastCalledWith(4000)
+    expect(s.audio.seeking).toBe(false)
+    expect(s.audio.play).not.toHaveBeenCalled()
+    expect(s.playback.phase).toBe('playing')
+  })
+
+  it.each([1000, 2000])('音源開始以前のEOFで楽曲を鳴らさず終了する（%dms）', async end => {
+    const s = setup()
+    await s.start({ getEndTime: () => end })
+    frame(2000)
+
+    expect(s.onFrame).toHaveBeenLastCalledWith(end, 2000 - end)
+    expect(s.audio.play).not.toHaveBeenCalled()
+    expect(s.playback.phase).toBe('ended')
+    expect(frames.size).toBe(0)
+  })
+
+  it.each([0.5, 1, 2])('%sxで途中小節のカウントインと譜面時刻を揃える（音源あり・なし）', async rate => {
+    for (const withAudio of [false, true]) {
+      const s = setup()
+      const started = s.start({
+        audio: withAudio ? s.audio : undefined,
+        startMeasure: 2,
+        playbackRate: rate,
+      })
+      if (withAudio) {
+        await flush()
+        expect(s.audio.currentTime).toBe(2)
+        s.audio.seeked()
+      }
+      await started
+
+      frame(1000 / rate)
+      expect(s.onFrame).toHaveBeenLastCalledWith(3000)
+      expect(s.audio.play).not.toHaveBeenCalled()
+
+      frame(1000 / rate)
+      await flush()
+      frame()
+      expect(s.onFrame).toHaveBeenLastCalledWith(4000)
+      if (withAudio) {
+        expect(s.audio.playbackRate).toBe(rate)
+        expect(s.audio.preservesPitch).toBe(true)
+        expect(s.audio.play).toHaveBeenCalledOnce()
+        s.audio.time = 2.5
+      }
+
+      frame(500 / rate)
+      expect(s.onFrame).toHaveBeenLastCalledWith(4500)
+      s.playback.stop()
+    }
+  })
+})
+
+/** 指定した小節と分割位置にEOFを置く。 */
+function eof(measure: number, position: number, split = 4): NoteData {
+  return { type: 99, lane: -1, measure, position, split, option: [], end: [] }
+}
+
+describe('プレビューの終了位置', () => {
+  it('配列順にかかわらず最初の有効なEOFを使い、無効なEOFだけなら譜面末尾を使う', () => {
+    const invalid = [eof(0, 0, 0), eof(0, 4), eof(20, 0), eof(0, NaN), eof(0.5, 0)]
+    const chart = [...invalid, eof(2, 0), eof(1, 3), eof(1, 1)]
+
+    expect(getPreviewEnd(chart, measures)).toEqual({ measure: 1, fraction: 0.25, time: 2500, position: 500 })
+    expect(getPreviewEnd(invalid, measures)).toEqual({ measure: 5, fraction: 1, time: 12000, position: 2400 })
+    expect(getPreviewEnd([], [])).toBeUndefined()
+  })
+
+  it('BPM・拍子変更、STOPの高さ、同時刻のWARP内の位置を反映する', () => {
+    const data = useChartData()
+    data.isSimulateStop.value = true
+    data.chartObject.value.easy = [
+      { ...eof(1, 0), type: 98, option: ['240'] },
+      { ...eof(2, 0), type: 97, option: ['3'] },
+      { ...eof(3, 0), type: 92 },
+      { ...eof(4, 0), type: 93, option: ['2'] },
+      { ...eof(5, 0), type: 93, option: ['1'] },
+      eof(Infinity, 0),
+    ]
+    const timeline = data.measureData.value
+
+    expect(getPreviewEnd([eof(2, 1, 3)], timeline)).toMatchObject({ time: 3250, position: 900 })
+    expect(getPreviewEnd([eof(3, 2)], timeline)).toMatchObject({ time: 4125, position: 1100 })
+    expect(getPreviewEnd([eof(5, 0), eof(4, 2)], timeline)).toMatchObject({ measure: 4, time: 4500, position: 1200 })
   })
 })
 

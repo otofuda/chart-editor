@@ -1,20 +1,35 @@
 import type { NoteData } from 'chart-types'
 import type { ExtendedNoteData, Measure, PreviewEvent, PreviewEvents } from '../types'
 import { getValidatedOptions } from './useNoteCheck'
+import type { PreviewEnd } from './usePreviewPlayback'
+
+/** 描画が遅延したときに補助音を鳴らす猶予は、実時間の50msにそろえる。 */
+export function isPreviewEventRecent(delay: number, playbackRate: number): boolean {
+  return delay <= 50 * playbackRate
+}
 
 /** 譜面上の到達時刻ごとに、表示・コンボ・音のイベントをまとめる。 */
 export function buildPreviewEvents(
   chart: ExtendedNoteData[],
   measures: Measure[],
   defaultLEDColor: string,
+  end?: PreviewEnd,
 ): PreviewEvents {
   const events: PreviewEvents = {}
+  /** 到達時刻は小節のBPM・拍子、STOP・WARPを反映した譜面時刻で求める。 */
   const timingOf = (note: NoteData): number | null => {
     const measure = measures[note.measure]
     if (!measure) return null
     const timing = measure.measureReachTime + note.position / note.split * measure.measureLength
     return Number.isFinite(timing) ? timing : null
   }
+
+  /** WARPで時刻が一致しても、EOFより後の位置で発生するイベントを除く。 */
+  function isWithinEnd(note: NoteData): boolean {
+    return !end || note.measure < end.measure ||
+      (note.measure === end.measure && note.position / note.split <= end.fraction)
+  }
+
   // タイミングをkeyにイベント情報をセット
   const ensureEvent = (timing: number): PreviewEvent => events[timing] ??= {
     timing, // 到達時間(ms)
@@ -30,7 +45,10 @@ export function buildPreviewEvents(
   }
 
   chart.forEach(note => {
-    if (![1, 2, 3, 4, 5, 6, 7, 96].includes(note.type)) return
+    if (![1, 2, 3, 4, 5, 6, 7, 96].includes(note.type) || !isWithinEnd(note)) {
+      return
+    }
+
     const timing = timingOf(note)
     if (timing === null) return
     const event = ensureEvent(timing)
@@ -47,25 +65,30 @@ export function buildPreviewEvents(
       if (!event.lane.includes(note.lane)) event.lane.push(note.lane)
       let lastTiming = timing
 
+      /** EOFをまたぐ枝はホールドの長さに反映し、到達イベントを終了位置までに限定する。 */
       const traverse = (node: NoteData) => {
         if (![1, 89].includes(node.type)) return
         const children = Array.isArray(node.end) ? node.end : []
         const nodeTiming = timingOf(node)
         if (nodeTiming !== null) {
-          if (children.length > 0) {
-            // 中継点: type: 1 の場合のみコンボ+1と効果音
-            if (node.type === 1) {
+          if (children.length === 0) {
+            lastTiming = Math.max(lastTiming, end ? Math.min(nodeTiming, end.time) : nodeTiming)
+          }
+
+          if (isWithinEnd(node)) {
+            if (children.length === 0) {
+              // 末端終点は両種別でコンボに加え、type: 1 の終点だけ発音候補にする。
+              const nodeEvent = ensureEvent(nodeTiming)
+              nodeEvent.count += 1
+              if (node.type === 1) {
+                nodeEvent.endSound = true
+              }
+            } else if (node.type === 1) {
+              // 中継点は type: 1 の場合にコンボと発音を処理する。
               const nodeEvent = ensureEvent(nodeTiming)
               nodeEvent.sound = true
               nodeEvent.count += 1
             }
-          } else {
-            // 末端終点: type: 1 または type: 89 でコンボ+1
-            const nodeEvent = ensureEvent(nodeTiming)
-            nodeEvent.count += 1
-            // 終点音を再生するのはtype: 1のみ（ホールドの終了処理とは分離）
-            if (node.type === 1) nodeEvent.endSound = true
-            lastTiming = Math.max(lastTiming, nodeTiming)
           }
         }
         children.forEach(traverse)
@@ -143,6 +166,7 @@ export function createKeybeamController(getElements: () => KeybeamElements) {
   }
 }
 
+/** 譜面時刻で到達イベントを処理するための表示・発音の接続先。 */
 type PreviewPlaybackOptions = {
   getKeybeams: () => KeybeamElements
   isShowKeybeam: () => boolean
@@ -152,6 +176,7 @@ type PreviewPlaybackOptions = {
   onEvent: (event: PreviewEvent) => void
   onPastEvent: (event: PreviewEvent) => void
   onSeek?: (color: string | null) => void
+  playbackRate?: number
 }
 
 /** 再生位置より過去の音を鳴らさず、継続中のホールドだけを復元する。 */
@@ -162,6 +187,7 @@ export function createPreviewEventPlayer(options: PreviewPlaybackOptions) {
   let cursor = 0
   let previousTime = -Infinity
   let running = false
+  const playbackRate = options.playbackRate ?? 1
   const processed = new Set<PreviewEvent>()
   const hold = (event: PreviewEvent) => event.hold.forEach(([lane, duration]) => {
     holds.set(lane, Math.max(holds.get(lane) ?? -Infinity, event.timing + duration))
@@ -208,8 +234,8 @@ export function createPreviewEventPlayer(options: PreviewPlaybackOptions) {
       processed.clear()
       seek(offset, includeStart)
     },
-    /** 音源と同じ絶対時刻を渡す。バッファ待ち中はホールドも進めない。 */
-    update(time: number) {
+    /** 終了フレームの遅れは発音の判定にだけ使い、到達処理は終了時刻で打ち切る。 */
+    update(time: number, endOvershoot = 0) {
       if (!running) return
       if (time < previousTime) { seek(time); return }
       previousTime = time
@@ -222,7 +248,7 @@ export function createPreviewEventPlayer(options: PreviewPlaybackOptions) {
         }
         processed.add(event)
         // 長い描画停止後に過去の打鍵音をまとめて鳴らさず、状態だけを追いつかせる。
-        if (time - event.timing <= 50) {
+        if (isPreviewEventRecent(time - event.timing + endOvershoot, playbackRate)) {
           // 打鍵音と終点音が同じ時刻にあっても、再生は1回にまとめる
           if (options.isPlayKeySound() && (event.sound || (event.endSound && options.isPlayKeySoundEnd()))) {
             options.playSound()
