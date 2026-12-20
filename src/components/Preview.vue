@@ -58,7 +58,7 @@
             class="preview-content"
             :style="{
               height: `${entireHeight}px`,
-              willChange: isPreviewing ? 'transform' : null
+              willChange: isPreviewing && !isPreviewFinished ? 'transform' : null
             }"
           >
             <!-- 各小節 -->
@@ -258,6 +258,17 @@
                 variant="outlined"
                 density="compact"
               ></v-text-field>
+              <v-select
+                class="mb-4"
+                label="再生倍率"
+                :model-value="playbackRate"
+                :items="playbackRateItems"
+                :disabled="isPreviewing"
+                hide-details
+                variant="outlined"
+                density="compact"
+                @update:model-value="setPlaybackRate"
+              />
 
               <h4 class="d-flex my-2">
                 <v-icon>mdi-music-note</v-icon>
@@ -453,8 +464,13 @@ import ObjectBasedMeasure from './ObjectBasedMeasure.vue'
 import LongNote from './LongNote.vue'
 import NoteShadow from './NoteShadow.vue'
 import { showSnackbarKey, chartHistoryKey } from '@/composables/injectionKeys'
-import { buildPreviewEvents, createPreviewEventPlayer } from '@/composables/usePreviewEvents'
-import { createPreviewPlayback, getPreviewMeasureIndex, getPreviewPosition } from '@/composables/usePreviewPlayback'
+import { buildPreviewEvents, createPreviewEventPlayer, isPreviewEventRecent } from '@/composables/usePreviewEvents'
+import {
+  createPreviewPlayback,
+  getPreviewEnd,
+  getPreviewMeasureIndex,
+  getPreviewPosition,
+} from '@/composables/usePreviewPlayback'
 import { createPreviewSounds } from '@/composables/usePreviewSounds'
 import { readLegacyNumber, usePersistedRef, writeLegacyNumber } from '@/composables/usePersistedRef'
 import { noteDragKey, useNoteDrag } from '@/composables/useNoteDrag'
@@ -642,10 +658,26 @@ const LEDLeftShadow = ref<HTMLElement | null>(null)
 const LEDRightShadow = ref<HTMLElement | null>(null)
 
 const isPreviewing = ref(false)
+/** 終了位置で再生モードを保ったまま、描画と到達処理を終了した状態。 */
+const isPreviewFinished = ref(false)
 const returnPosition = ref(-1) // 戻る座標
 const timeoutIds = ref<number[]>([])
 const startFrom = ref(0)
 const currentCombo = ref(0) // プレビューするコンボ数
+
+/** 音源の有無にかかわらず選べるプレビュー再生倍率。 */
+const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2]
+/** 表示上の桁数をそろえ、設定に保存する値は数値とする。 */
+const playbackRateItems = playbackRates.map(value => ({ title: `${value.toFixed(2)}x`, value }))
+/** 譜面とは独立して、次回の起動時にも復元する再生倍率。 */
+const playbackRate = usePersistedRef('chart-editor__playback-rate', 1, { values: playbackRates })
+
+/** 準備開始から終了画面を閉じるまでの倍率を固定する。 */
+function setPlaybackRate(value: number) {
+  if (!isPreviewing.value && playbackRates.includes(value)) {
+    playbackRate.value = value
+  }
+}
 
 // 表示とサウンドの設定は、次回の起動時にも復元する。
 const isShowCheckbox = usePersistedRef('chart-editor__show-checkbox', false)
@@ -663,6 +695,8 @@ const guideSource = new URL('guide.mp3', document.baseURI).href
 const previewSounds = createPreviewSounds(guideSource, 0.1)
 let playbackMeasures: Measure[] = []
 let playbackOffset = 0
+/** イベントを生成した時点の終了時刻。オフセット再計算で生じる丸め誤差を避ける。 */
+let playbackEndTime = 0
 let eventOffset = 0
 let lastChartTime = 0
 let previousGuideMeasure = -1
@@ -713,7 +747,7 @@ function refreshNoteMotion() {
     drawOffset: Number(drawOffset.value) || 0,
   })
 
-  noteMotion.update(getPreviewPosition(props.measureData ?? [], lastChartTime))
+  noteMotion.update(getDrawingPosition(lastChartTime))
 }
 
 // Vueが子の静的座標を書き換える前に補正を戻し、以前のSVGパスの復元が変更後の座標を覆わないようにする。
@@ -732,6 +766,8 @@ watch(hidden, (v) => writeLegacyNumber('chart-editor__hidden', v))
 
 const chart = computed(() => props.currentChart ?? [])
 const measures = computed(() => props.measureData ?? [])
+/** 難易度・オフセット・表示倍率の変化を反映した譜面の終了位置。 */
+const previewEnd = computed(() => getPreviewEnd(chart.value, measures.value))
 
 /** ドラッグの吸着にノーツ自身の split を使う設定を保存する。 */
 const useOwnDragSplit = usePersistedRef('chart-editor__drag-own-split', false)
@@ -786,57 +822,91 @@ function setLEDColor(color?: string) {
   }
 }
 
-/** 同じ譜面時刻から全体移動・個別描画・到達イベントを更新し、表示と音を同期する。 */
-function updatePreview(time: number) {
-  lastChartTime = time
-  const liveMeasures = measures.value
-  const position = getPreviewPosition(liveMeasures, time)
+/** EOFの描画では、同じ時刻にある後続のWARPを通過せず指定位置に合わせる。 */
+function getDrawingPosition(time: number): number {
+  const end = previewEnd.value
+  if (end && (isPreviewFinished.value || time >= end.time)) {
+    return end.position
+  }
 
+  return getPreviewPosition(measures.value, time)
+}
+
+/** 譜面全体と個別ノーツに同じ描画位置を適用する。 */
+function drawPreviewPosition(position: number) {
   if (previewContent.value) {
     const transform = `translate3d(0, ${position}px, 0)`
-    if (previewContent.value.style.transform !== transform) previewContent.value.style.transform = transform
+    if (previewContent.value.style.transform !== transform) {
+      previewContent.value.style.transform = transform
+    }
   }
 
   if (noteMotionEnabled.value) {
     noteMotion.update(position)
   }
+}
 
-  if (playback.phase === 'preparing' || playback.phase === 'starting') return
-  const eventTime = time - (musicOffset.value - playbackOffset)
+/** 同じ譜面時刻から全体移動・個別描画・到達イベントを更新し、表示と音を同期する。 */
+function updatePreview(time: number, endOvershoot?: number) {
+  const end = previewEnd.value
+  const chartTime = end ? Math.min(time, end.time) : time
+  lastChartTime = chartTime
+  drawPreviewPosition(getDrawingPosition(chartTime))
+
+  if (isPreviewFinished.value || (endOvershoot === undefined &&
+    (playback.phase === 'preparing' || playback.phase === 'starting'))) {
+    return
+  }
+
+  const liveMeasures = measures.value
+  const index = Math.min(getPreviewMeasureIndex(liveMeasures, chartTime), end?.measure ?? Infinity)
+  const eventTime = endOvershoot === undefined
+    ? chartTime - (musicOffset.value - playbackOffset)
+    : playbackEndTime
   if (eventOffset !== musicOffset.value) {
     if (noteEventsStarted) {
       clearNoteEffects()
       noteEventPlayer?.seek(eventTime)
     }
-    previousGuideMeasure = Math.max(previousGuideMeasure, getPreviewMeasureIndex(liveMeasures, time))
+    previousGuideMeasure = Math.max(previousGuideMeasure, index)
     eventOffset = musicOffset.value
   }
-  if (!noteEventsStarted && eventTime >= noteEventOffset) {
-    noteEventPlayer?.start(eventsForPlayback, noteEventOffset, { includeStart: includeStartEvent })
+  if (!noteEventsStarted && (eventTime >= noteEventOffset || endOvershoot !== undefined)) {
+    noteEventPlayer?.start(eventsForPlayback, Math.min(noteEventOffset, eventTime), {
+      includeStart: includeStartEvent || (eventTime <= noteEventOffset && endOvershoot !== undefined),
+    })
     noteEventsStarted = true
   }
-  if (noteEventsStarted) noteEventPlayer?.update(eventTime)
+  if (noteEventsStarted) {
+    noteEventPlayer?.update(eventTime, endOvershoot)
+  }
   if (currentComboEl.value && currentComboEl.value.textContent !== String(currentCombo.value)) {
     currentComboEl.value.textContent = String(currentCombo.value)
   }
-  const index = getPreviewMeasureIndex(liveMeasures, time)
   const measure = liveMeasures[index]
-  if (index > previousGuideMeasure && measure && time >= measure.measureReachTime) {
-    if (isPlayGuide.value && time - measure.measureReachTime <= 50) previewSounds.play()
+  if (index > previousGuideMeasure && measure && chartTime >= measure.measureReachTime) {
+    const delay = chartTime - measure.measureReachTime + (endOvershoot ?? 0)
+    if (isPlayGuide.value && isPreviewEventRecent(delay, playbackRate.value)) {
+      previewSounds.play()
+    }
     previousGuideMeasure = index
   }
 }
 
+/** 楽曲の終了とは独立して、譜面の最終表示と一時エフェクトを管理する。 */
 const playback = createPreviewPlayback({
   onFrame: updatePreview,
-  onEnd: () => previewStop(),
+  onEnd() {
+    isPreviewFinished.value = true
+    clearNotePlayback()
+  },
   onError(error) {
     previewStop()
     showSnackbar(`プレビューを再生できませんでした: ${error.message}`)
   },
 })
 
-// NoteEvents(ノート到達時イベント)をセットする
+/** 再生中に使う到達イベントと、描画・発音の接続先を準備する。 */
 function setNoteEvents(offset: number) {
   noteEventPlayer?.stop()
   noteEventOffset = offset
@@ -849,6 +919,7 @@ function setNoteEvents(offset: number) {
   const beamElements = keybeams.value?.querySelectorAll<HTMLElement>(':scope > div:not(.flick-effect)')
 
   noteEventPlayer = createPreviewEventPlayer({
+    playbackRate: playbackRate.value,
     getKeybeams: () => beamElements,
     isShowKeybeam: () => isShowKeybeam.value,
     isPlayKeySound: () => isPlayKeySound.value,
@@ -879,7 +950,9 @@ function setNoteEvents(offset: number) {
       if (_isShowHandguide && handguide.value && event.handMove) {
         const handguideDOM = handguide.value
         handguideDOM.classList.add(event.handMove)
-        if (prevMoveTimer && event.timing - prevMoveTiming > 200) clearTimeout(prevMoveTimer)
+        if (prevMoveTimer && (event.timing - prevMoveTiming) / playbackRate.value > 200) {
+          clearTimeout(prevMoveTimer)
+        }
         prevMoveTimer = setTimeout(() => {
           handguideDOM.classList.remove(event.handMove as string)
         }, 200) as unknown as number
@@ -897,6 +970,7 @@ function setNoteEvents(offset: number) {
   })
 }
 
+/** 直前の到達イベントが作った一時表示と解除タイマーを破棄する。 */
 function clearNoteEffects() {
   eventIds.value.forEach(id => clearTimeout(id))
   eventIds.value = []
@@ -904,15 +978,24 @@ function clearNoteEffects() {
   handguide.value?.classList.remove('-left', '-right', '-up', '-down')
 }
 
+/** 譜面の到達処理を終了し、確定したコンボとLED色は表示に残す。 */
+function clearNotePlayback() {
+  noteEventPlayer?.stop()
+  noteEventPlayer = undefined
+  noteEventsStarted = false
+  eventsForPlayback = {}
+  clearNoteEffects()
+}
+
+/** 編集へ戻るときに、楽曲と補助音を含むセッション全体を破棄する。 */
 function clearPlayback() {
   playback.stop()
+  isPreviewFinished.value = false
   noteMotion.reset()
-  noteEventPlayer?.stop()
-  noteEventsStarted = false
+  clearNotePlayback()
   previewSounds.stop()
   timeoutIds.value.forEach(id => clearTimeout(id))
   timeoutIds.value = []
-  clearNoteEffects()
 }
 
 /** 再生可能な表示状態で、設定した開始小節からプレビューの準備と再生を始める。 */
@@ -926,6 +1009,18 @@ function previewStart() {
     showSnackbar(`${startFrom.value}小節はありません`)
     return false
   }
+
+  const end = previewEnd.value
+  if (!end) {
+    showSnackbar('譜面の終了位置を確認してください')
+    return false
+  }
+
+  if (selected.measure > end.measure) {
+    showSnackbar('譜面の終了位置より後の小節からは再生できません')
+    return false
+  }
+
   clearPlayback()
   const startScrollTop = getScrollTop()
 
@@ -952,6 +1047,7 @@ function previewStart() {
   includeStartEvent = startFrom.value !== 0
   playbackMeasures = measures.value.map(measure => ({ ...measure }))
   playbackOffset = eventOffset = musicOffset.value
+  playbackEndTime = end.time
   const countInMs = (60 / props.infoObject.bpm) * props.infoObject.beat * 1000
   setNoteEvents(startFrom.value === 0 ? 0 : selected.measureReachTime)
   updateViewport()
@@ -963,10 +1059,8 @@ function previewStart() {
     startMeasure: startFrom.value,
     countInMs,
     volume: musicVolume.value,
-    getEndTime: () => {
-      const last = measures.value.at(-1)!
-      return last.measureReachTime + last.measureLength
-    },
+    playbackRate: playbackRate.value,
+    getEndTime: () => previewEnd.value?.time ?? NaN,
   })
 }
 
@@ -1031,8 +1125,13 @@ watch([() => props.measureData, musicOffset], () => {
       measure.measureBeat === original.measureBeat && measure.measureLength === original.measureLength &&
       Math.abs(measure.measureReachTime - original.measureReachTime - offsetChange) < 0.001
   })
-  if (sameTimeline) updatePreview(lastChartTime)
-  else previewStop(false)
+  if (!sameTimeline) {
+    previewStop(false)
+  } else if (isPreviewFinished.value || lastChartTime >= (previewEnd.value?.time ?? Infinity)) {
+    drawPreviewPosition(getDrawingPosition(lastChartTime))
+  } else {
+    updatePreview(lastChartTime)
+  }
 })
 
 watch([() => props.previewAudio, () => props.audioVolume], () => {
@@ -1041,12 +1140,12 @@ watch([() => props.previewAudio, () => props.audioVolume], () => {
 
 // 再生途中でガイド音を有効にした場合にも、次の小節までに音を準備する。
 watch(isPlayGuide, (enabled, _, onCleanup) => {
-  if (!enabled || !isPreviewing.value) return
+  if (!enabled || !isPreviewing.value || isPreviewFinished.value) return
   const player = noteEventPlayer
   let cancelled = false
   onCleanup(() => { cancelled = true })
   void previewSounds.prepare().catch(error => {
-    if (!cancelled && isPreviewing.value && noteEventPlayer === player) {
+    if (!cancelled && isPreviewing.value && !isPreviewFinished.value && noteEventPlayer === player) {
       showSnackbar(`補助音を再生できませんでした: ${error.message}`)
     }
   })
@@ -1233,7 +1332,7 @@ const longNotes = computed(() =>
 // ノートの到達イベント情報を生成
 const previewEvents = computed((): PreviewEvents =>
   isPlayKeySound.value || isShowKeybeam.value || isSimulateLED.value
-    ? buildPreviewEvents(chart.value, measures.value, defaultLEDColor)
+    ? buildPreviewEvents(chart.value, measures.value, defaultLEDColor, previewEnd.value)
     : {}
 )
 

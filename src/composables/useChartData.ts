@@ -97,8 +97,18 @@ export function useChartData() {
   /** 譜面中の最大小節番号 */
   const maxMeasure = computed(() => {
     const chart = currentChart.value
-    if (chart.length === 0) return 1
-    return chart.reduce((max, n) => (n.measure > max ? n.measure : max), 0)
+    if (chart.length === 0) {
+      return 1
+    }
+
+    return chart.reduce((max, note) => {
+      // 不正なEOFの小節番号で配列を作ろうとすると、終了位置の判定まで進めない。
+      if (note.type === 99 && (!Number.isSafeInteger(note.measure) || note.measure >= 0xffffffff)) {
+        return max
+      }
+
+      return note.measure > max ? note.measure : max
+    }, 0)
   })
 
   /** 一拍あたりの高さ (px)、localStorage に永続化 */

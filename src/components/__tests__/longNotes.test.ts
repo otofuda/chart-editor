@@ -978,7 +978,7 @@ describe('Previewとの接続と後始末', () => {
     } finally { s.wrapper.unmount() }
   })
 
-  it('音源なしでも設定へ追従し、オフセットで延びた末尾まで再生する', async () => {
+  it('音源なしでもオフセット調整後のEOFまで再生し、終了画面の拡大縮小に追従する', async () => {
     const s = setupLiveSettings()
     s.track.src = s.track.currentSrc = ''
     try {
@@ -987,16 +987,25 @@ describe('Previewとの接続と後始末', () => {
       s.data.beatHeight.value = 200
       await flushMedia()
       expect(s.isPlaying()).toBe(true)
-      vi.advanceTimersByTime(10000)
-      expect(s.isPlaying()).toBe(true)
+      vi.advanceTimersByTime(9000)
+      expect(s.position()).toBeLessThan(4800)
       vi.advanceTimersByTime(2000)
       await flushMedia()
-      expect(s.isPlaying()).toBe(false)
+      expect(s.isPlaying()).toBe(true)
+      expect(s.position()).toBe(4800)
+      expect(vi.getTimerCount()).toBe(0)
       expect(s.track.play).not.toHaveBeenCalled()
+
+      s.data.beatHeight.value = 150
+      await flushMedia()
+      vi.advanceTimersByTime(16)
+      expect(s.isPlaying()).toBe(true)
+      expect(s.position()).toBe(3600)
+      expect(vi.getTimerCount()).toBe(0)
     } finally { s.wrapper.unmount() }
   })
 
-  it.each(['preparing', 'counting-in', 'starting', 'playing', 'stopped'])(
+  it.each(['preparing', 'counting-in', 'starting', 'playing', 'ended', 'stopped'])(
     '%s中に譜面を選択すると、読み込み完了を待たず全予約を解除して再操作できる', async phase => {
       ControlledFileReader.instances = []
       vi.stubGlobal('FileReader', ControlledFileReader)
@@ -1022,10 +1031,18 @@ describe('Previewとの接続と後始末', () => {
         await flushMedia()
         vi.advanceTimersByTime(phase === 'preparing' || phase === 'counting-in' ? 112 : 2100)
         await flushMedia()
+        if (phase === 'ended') {
+          track.currentTime = 8
+        }
         vi.advanceTimersByTime(16)
+        await flushMedia()
         if (phase === 'playing') {
           expect(wrapper.find('.flick-effect').exists()).toBe(true)
           expect(wrapper.get('.keybeams').element.children[1].classList.contains('-hold')).toBe(true)
+        }
+        if (phase === 'ended') {
+          expect(wrapper.get<HTMLElement>('.preview-content').element.style.transform).toBe('translate3d(0, 2000px, 0)')
+          expect(wrapper.get<HTMLElement>('.preview-content').element.style.willChange).toBe('')
         }
         if (phase === 'stopped') {
           await wrapper.findAll('button').find(button => button.text().endsWith('停止'))!.trigger('click')
