@@ -10,6 +10,7 @@
 | 依存関係・実行コマンド | [package.json](../package.json)、解決済みバージョンは [package-lock.json](../package-lock.json) |
 | 開発ポート・ベースパス・エイリアス | [vite.config.ts](../vite.config.ts) |
 | テスト環境 | [vitest.config.ts](../vitest.config.ts) |
+| PR・ブランチ向けCI（型チェック・テスト・ビルド） | [ci.yml](../.github/workflows/ci.yml) |
 | ビルド・GitHub Pagesへの公開手順 | [build.yml](../.github/workflows/build.yml) |
 | 利用者向けの操作説明 | [Usage.md](../Usage.md) |
 
@@ -29,6 +30,19 @@ npm run preview        # 生成した本番用ファイルをローカルで確�
 開発サーバーの設定ポートは3000、既定のベースパスは `/chart-editor/` です。通常の開発URLは `http://localhost:3000/chart-editor/` です。実際の接続先は設定と起動ログで確認してください。ベースパスは `BASE_URL` で変更できます。
 
 型チェックにはVueファイルも対象にする `npm run typecheck` を使います。検証範囲は [共通ルール](../AGENTS.md)と変更内容に合わせ、文書だけの変更でアプリ全体の操作確認を必須にはしません。ビルド警告は実行結果に基づいて評価し、特定の警告が常に発生する、またはすべて無害とは扱わないでください。
+
+### CIでの自動検証
+
+[ci.yml](../.github/workflows/ci.yml) は、型チェック・テスト・ビルドを自動検証するためのワークフローです（デプロイは行わず、権限は `contents: read` に限定しています。GitHub Pagesへの公開は [build.yml](../.github/workflows/build.yml) が担当します）。
+
+- **実行条件**: `feature/vue3` または `master` をベースとする `pull_request`、および両ブランチへの `push`（各ブランチで有効にするには、対象ブランチにも [ci.yml](../.github/workflows/ci.yml) が反映されている必要があります）
+- **実行環境**: Ubuntuランナー上で [.node-version](../.node-version) のNode.jsを使用し、npmキャッシュは依存関係の取得にのみ利用して `npm ci` を毎回実行します
+
+ローカルでCIと同じ検証を同じ順序で実行する場合は、リポジトリのルートで次を実行します。
+
+```sh
+npm ci && npm run typecheck && npm test && npm run build
+```
 
 ## 作業対象の探し方
 
