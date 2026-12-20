@@ -3,6 +3,7 @@ import { defineComponent, h, nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import { VDialog } from 'vuetify/components/VDialog'
+import { VFileInput } from 'vuetify/components/VFileInput'
 import { VList, VListItem, VListItemSubtitle, VListItemTitle } from 'vuetify/components/VList'
 import { VMenu } from 'vuetify/components/VMenu'
 import { VRadio } from 'vuetify/components/VRadio'
@@ -13,6 +14,7 @@ import App from '../../App.vue'
 import Preview from '../Preview.vue'
 import Measure from '../Measure.vue'
 import * as chartModule from '../../composables/useChartData'
+import { ControlledFileReader } from '../../composables/__tests__/controlledFileReader'
 import type { ExtendedNoteData } from '../../types'
 
 vi.mock('vuetify', async importOriginal => ({
@@ -144,7 +146,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  wrapper?.unmount()
+  if (wrapper?.exists()) {
+    wrapper.unmount()
+  }
   document.body.innerHTML = ''
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -176,7 +180,7 @@ function note(overrides: Partial<ExtendedNoteData> = {}): ExtendedNoteData {
  * 指定した譜面をアプリに接続し、実際のメニュー・ダイアログと再生操作を使える状態にする。
  *
  * @param notes 現在の難易度へ配置するノーツ
- * @param realControls 種別セレクト、小節メニューと対象範囲の選択欄も実物を使うか
+ * @param realControls ファイルや小節メニューなどの入力欄も実物を使うか
  * @returns 選択状態や履歴を確認するための譜面データと操作
  */
 function setup(notes: ExtendedNoteData[] = [], realControls = false) {
@@ -186,7 +190,7 @@ function setup(notes: ExtendedNoteData[] = [], realControls = false) {
   vi.spyOn(chartModule, 'useChartData').mockReturnValue(data)
 
   const componentsToRender = [
-    'MeasureComponent', 'v-select', 'v-radio', 'v-radio-group', 'v-text-field',
+    'MeasureComponent', 'v-select', 'v-radio', 'v-radio-group', 'v-text-field', 'v-file-input',
     'v-list', 'v-list-item', 'v-list-item-title', 'v-list-item-subtitle',
   ]
   const resolvedStubs = realControls
@@ -197,7 +201,10 @@ function setup(notes: ExtendedNoteData[] = [], realControls = false) {
     attachTo: document.body,
     global: {
       plugins: [createVuetify({
-        components: { VMenu, VDialog, VRadio, VRadioGroup, VSelect, VTextField, VList, VListItem, VListItemTitle, VListItemSubtitle },
+        components: {
+          VMenu, VDialog, VRadio, VRadioGroup, VSelect, VTextField, VFileInput,
+          VList, VListItem, VListItemTitle, VListItemSubtitle,
+        },
         // jsdomのセレクター実装では、Vuetifyのフォーカス捕捉用の :has() を評価できない。
         defaults: realControls ? { VMenu: { captureFocus: false } } : undefined,
       })],
@@ -272,6 +279,126 @@ async function fillRealInput(input: HTMLInputElement, value: string): Promise<vo
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
 }
+
+/** OSのファイル選択が返すFileを、実際のVuetifyの入力欄に渡す。 */
+async function chooseChartFile(file: File): Promise<void> {
+  const input = realInput('ファイルを選択')
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+}
+
+/** ブラウザの離脱イベントに、アプリが確認を要求したかを調べる。 */
+function requestsBeforeUnload(): boolean {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+
+  return event.defaultPrevented
+}
+
+describe('ファイル操作と未保存変更の確認', () => {
+  beforeEach(() => {
+    ControlledFileReader.instances = []
+    vi.stubGlobal('FileReader', ControlledFileReader)
+  })
+
+  it('仮配置だけでも離脱と置換を確認し、キャンセル時はVuetifyのファイル名と仮配置を保持する', async () => {
+    const data = setup([], true)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    await chooseChartFile(new File([''], 'opened.json'))
+    ControlledFileReader.instances[0].complete('{"info":{"bpm":140}}')
+    await settle()
+
+    expect(confirm).not.toHaveBeenCalled()
+    expect(requestsBeforeUnload()).toBe(false)
+    expect(wrapper.findAllComponents(VFileInput)[0].text()).toContain('opened.json')
+
+    await fillRealInput(realInput('position'), '1')
+    expect(requestsBeforeUnload()).toBe(false)
+    await key('Enter', {}, realInput('position'))
+    expect(data.hasUnsavedChanges.value).toBe(false)
+    expect(requestsBeforeUnload()).toBe(true)
+
+    const candidate = new File([''], 'candidate.json')
+    await chooseChartFile(candidate)
+    ControlledFileReader.instances[1].complete('{"info":{"bpm":220}}')
+    await settle()
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('仮配置中のノーツがあります'))
+    expect(wrapper.findAllComponents(VFileInput)[0].text()).toContain('opened.json')
+    expect(wrapper.text()).toContain('仮配置：1個')
+    expect(data.chartObject.value.info.bpm).toBe(140)
+
+    await chooseChartFile(candidate)
+    ControlledFileReader.instances[2].complete('{"info":{"bpm":220}}')
+    await settle()
+
+    expect(wrapper.findAllComponents(VFileInput)[0].text()).toContain('candidate.json')
+    expect(wrapper.text()).toContain('仮配置：0個')
+    expect(data.chartObject.value.info.bpm).toBe(220)
+    expect(requestsBeforeUnload()).toBe(false)
+  })
+
+  it('ショートカットでバックアップしても警告を続け、JSON書き出しとアンマウントで解除する', async () => {
+    setup([], true)
+    await fillRealInput(realInput('BPM'), '160')
+    expect(requestsBeforeUnload()).toBe(true)
+
+    await key('s', { ctrlKey: true })
+    expect(JSON.parse(localStorage.getItem('chart-editor__backup')!).info.bpm).toBe(160)
+    expect(requestsBeforeUnload()).toBe(true)
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await chooseChartFile(new File([''], 'other.json'))
+    ControlledFileReader.instances[0].complete('{"info":{"bpm":220}}')
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('未保存の譜面変更があります'))
+
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = vi.fn(() => 'blob:test') })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    findButton('名前をつけて保存').click()
+    await settle()
+    expect(requestsBeforeUnload()).toBe(false)
+
+    await fillRealInput(realInput('BPM'), '180')
+    expect(requestsBeforeUnload()).toBe(true)
+    wrapper.unmount()
+    expect(requestsBeforeUnload()).toBe(false)
+  })
+
+  it('ファイル選択のキャンセルとバックアップ復元のあとに、古い読み込みが譜面を上書きしない', async () => {
+    const data = setup([], true)
+    await chooseChartFile(new File([''], 'canceled.json'))
+    const canceled = ControlledFileReader.instances[0]
+    const onCanceledLoad = canceled.onload
+    realInput('ファイルを選択').dispatchEvent(new Event('cancel', { bubbles: true }))
+    canceled.complete('{"info":{"bpm":200}}', onCanceledLoad)
+    expect(canceled.abort).toHaveBeenCalledOnce()
+    expect(data.chartObject.value.info.bpm).toBe(120)
+
+    await chooseChartFile(new File([''], 'pending.json'))
+    const pending = ControlledFileReader.instances[1]
+    const onPendingLoad = pending.onload
+    localStorage.setItem('chart-editor__backup', '{"info":{"bpm":160}}')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    findButton('復元').click()
+    pending.complete('{"info":{"bpm":220}}', onPendingLoad)
+    await settle()
+
+    expect(pending.abort).toHaveBeenCalledOnce()
+    expect(data.chartObject.value.info.bpm).toBe(160)
+    expect(data.history.canUndo.value).toBe(true)
+    expect(requestsBeforeUnload()).toBe(true)
+
+    await chooseChartFile(new File([''], 'unmounted.json'))
+    const unmounted = ControlledFileReader.instances[2]
+    const onUnmountedLoad = unmounted.onload
+    wrapper.unmount()
+    unmounted.complete('{"info":{"bpm":240}}', onUnmountedLoad)
+
+    expect(unmounted.abort).toHaveBeenCalledOnce()
+    expect(data.chartObject.value.info.bpm).toBe(160)
+  })
+})
 
 describe('画面からショートカットで編集する', () => {
   it('挿入モード外では配置せず、配置欄で仮配置・確定し、一回のUndoで戻せる', async () => {

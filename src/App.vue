@@ -52,7 +52,11 @@
               variant="outlined"
               density="compact"
               prepend-icon="mdi-folder"
+              :model-value="loadedFile"
+              :clearable="false"
               @update:model-value="readFile"
+              @change="resetChartFileInput"
+              @cancel="cancelRead"
             ></v-file-input>
             <v-col>
               <v-select
@@ -1188,7 +1192,6 @@ const {
   analysisData,
   showSnackbar,
   saveBackup,
-  restoreBackup,
   analyze: runAnalyze,
 } = backup
 
@@ -1285,8 +1288,27 @@ const removeHistoryRestore = history.onBeforeRestore(() => {
 })
 onBeforeUnmount(removeHistoryRestore)
 
-const fileIO = useFileIO(chartData, showSnackbar, () => previewRef.value?.stop())
-const { fileName, isLoaded, previewAudio, audioVolume, readFile, newFile, saveFile, readAudioFile } = fileIO
+const {
+  loadedFile, needsDiscardConfirmation, previewAudio, audioVolume,
+  readFile, cancelRead, saveFile, readAudioFile,
+} = useFileIO(
+  chartData,
+  showSnackbar,
+  () => previewRef.value?.stop(),
+  preAppendNotes,
+)
+
+/** Vuetifyが選択を通知した後に実際の入力を空にして、同じファイルの再選択を可能にする。 */
+function resetChartFileInput(event: Event): void {
+  if (event.target instanceof HTMLInputElement && event.target.type === 'file') {
+    event.target.value = ''
+  }
+}
+
+/** 確認済みのバックアップを適用するときだけ、進行中のJSON読み込みを中断する。 */
+function restoreBackup(): void {
+  backup.restoreBackup(cancelRead)
+}
 
 const textureDB = useTextureDB(appendNote, showSnackbar)
 const { texturePayload, textureTabs, textureCurrentTab, setTexture } = textureDB
@@ -1553,13 +1575,27 @@ provide(copyNotesToDifficultyKey, copyNotesToDifficulty)
 provide(mirrorMeasureNotesKey, mirrorMeasureNotes)
 provide(setAppendNoteInfoKey, setAppendNoteInfo)
 
-// --- Lifecycle ---
-onMounted(() => {
-  textureDB.fetchTextures()
-  window.addEventListener('beforeunload', (e) => {
-    e.preventDefault()
-    e.returnValue = '移動してもよろしいですか？'
-  })
+/** 離脱時に破棄されるものがある間は、ブラウザ標準の確認を要求する。 */
+function confirmBeforeUnload(event: BeforeUnloadEvent): void {
+  if (needsDiscardConfirmation.value) {
+    event.preventDefault()
+    // preventDefaultに対応していないブラウザでも離脱確認を要求する。
+    event.returnValue = true
+  }
+}
+
+watch(needsDiscardConfirmation, needsConfirmation => {
+  if (needsConfirmation) {
+    window.addEventListener('beforeunload', confirmBeforeUnload)
+  } else {
+    window.removeEventListener('beforeunload', confirmBeforeUnload)
+  }
+}, { immediate: true })
+
+onMounted(textureDB.fetchTextures)
+onBeforeUnmount(() => {
+  cancelRead()
+  window.removeEventListener('beforeunload', confirmBeforeUnload)
 })
 
 </script>

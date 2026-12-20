@@ -97,6 +97,27 @@ describe('useBackup', () => {
     expect(data.history.entries.value).toHaveLength(1)
   })
 
+  it('バックアップ保存と復元はJSONの基準を変えず、同じ内容への復元で変更なしになる', () => {
+    const data = useChartData()
+    const backup = useBackup(data)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    data.chartObject.value.info.bpm = 160
+    backup.saveBackup()
+    expect(data.hasUnsavedChanges.value).toBe(true)
+
+    data.chartObject.value.info.bpm = 120
+    backup.restoreBackup()
+    expect(data.hasUnsavedChanges.value).toBe(true)
+
+    localStorage.setItem('chart-editor__backup', JSON.stringify({ info: { bpm: 120 } }))
+    backup.restoreBackup()
+    expect(data.hasUnsavedChanges.value).toBe(false)
+
+    data.history.undo()
+    expect(data.chartObject.value.info.bpm).toBe(160)
+    expect(data.hasUnsavedChanges.value).toBe(true)
+  })
+
   it('番号が重複した古いバックアップを復元してLEDを削除しても、通常・ロングノーツは残る', () => {
     const chartData = useChartData()
     const backup = useBackup(chartData)

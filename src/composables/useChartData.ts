@@ -1,5 +1,5 @@
-import { ref, computed, watch } from 'vue'
-import type { NoteData } from 'chart-types'
+import { ref, computed, shallowRef, watch } from 'vue'
+import { chartJsonKey, createChartJson, type ChartJsonInput } from './chartJson'
 import { readLegacyNumber, usePersistedRef, writeLegacyNumber } from './usePersistedRef'
 import { useChartHistory } from './useChartHistory'
 import type {
@@ -17,7 +17,7 @@ const BEAT_HEIGHT_KEY = 'chart-editor__beat-height'
  * @param difficulties - 難易度文字列配列 (デフォルト: ['raku', 'easy', 'normal', 'hard', 'extra'])
  */
 export function normalizeChartData(
-  raw: Partial<ExtendedChartData> | null | undefined,
+  raw: ChartJsonInput | null | undefined,
   difficulties: DifficultyString[] = ['raku', 'easy', 'normal', 'hard', 'extra']
 ): ExtendedChartData {
   const result: ExtendedChartData = {
@@ -64,22 +64,23 @@ export function normalizeChartData(
 export function useChartData() {
   const difficulties: DifficultyString[] = ['raku', 'easy', 'normal', 'hard', 'extra']
 
-  const chartObject = ref<ExtendedChartData>({
-    raku: [],
-    easy: [],
-    normal: [],
-    hard: [],
-    extra: [],
-    info: {
-      version: 2,
-      offset: 0,
-      bpm: 120,
-      beat: 4,
-    },
-  })
+  const chartObject = ref(normalizeChartData(undefined, difficulties))
 
   const currentDifficulty = ref<DifficultyString>('easy')
   const history = useChartHistory(chartObject, currentDifficulty)
+
+  /** 読み込みまたは書き出しに成功したJSONを、編集中の譜面と独立して保持する。 */
+  const savedJsonKey = shallowRef(chartJsonKey(createChartJson(chartObject.value)))
+
+  /** 保存対象の内容と、譜面に未反映の入力欄の値を現在の未保存判定に含める。 */
+  const hasUnsavedChanges = computed(() => (
+    history.hasUnappliedEdit.value || chartJsonKey(createChartJson(chartObject.value)) !== savedJsonKey.value
+  ))
+
+  /** 成功したJSON操作の比較基準を更新する。空譜面の新規作成では初期状態を基準にする。 */
+  function markJsonSaved(key: string): void {
+    savedJsonKey.value = key
+  }
 
   /** 選択中の難易度の譜面データ配列 */
   const currentChart = computed<ExtendedNoteData[]>(
@@ -181,6 +182,8 @@ export function useChartData() {
     difficulties,
     history,
     chartObject,
+    hasUnsavedChanges,
+    markJsonSaved,
     currentDifficulty,
     currentChart,
     musicBpm,

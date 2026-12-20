@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { ref, type Ref } from 'vue'
+import type { ExtendedNoteData } from '../../types'
 import { useChartData } from '../useChartData'
 import { useFileIO } from '../useFileIO'
 import { useSelection } from '../useSelection'
 import { ControlledFileReader } from './controlledFileReader'
 
+/** 実際の譜面状態とファイル操作を接続し、通知をテストから確認できるようにする。 */
 function setup() {
   const chartData = useChartData()
   const showSnackbar = vi.fn()
@@ -209,11 +212,12 @@ describe('ファイル変更時の再生停止と読み込みの競合', () => {
   })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-  function setupChange() {
+  /** 読み込み完了の順番と適用前の処理を検証できるようにする。 */
+  function setupChange(preAppendNotes?: Ref<ExtendedNoteData[]>) {
     const chartData = useChartData()
     const beforeChange = vi.fn()
     const showSnackbar = vi.fn()
-    const io = useFileIO(chartData, showSnackbar, beforeChange)
+    const io = useFileIO(chartData, showSnackbar, beforeChange, preAppendNotes)
     const text = (bpm = 180) => JSON.stringify({ ...chartData.chartObject.value, info: { bpm, beat: 4, offset: 0, version: 2 } })
     return { chartData, beforeChange, showSnackbar, io, text }
   }
@@ -259,6 +263,152 @@ describe('ファイル変更時の再生停止と読み込みの競合', () => {
     s.io.saveFile()
     expect(s.chartData.history.entries.value).toHaveLength(1)
     expect(s.chartData.history.canUndo.value).toBe(true)
+  })
+
+  it('未確定の入力がある間は警告し、ダウンロード要求の成功時点の譜面を基準にする', () => {
+    const { chartData, io, showSnackbar } = setupChange()
+    const pendingBpm = ref(120)
+    chartData.history.beginEdit({ label: 'BPM変更' }, {
+      isDirty: () => pendingBpm.value !== chartData.chartObject.value.info.bpm,
+      finish: () => { chartData.chartObject.value.info.bpm = pendingBpm.value },
+    })
+    pendingBpm.value = 160
+
+    expect(chartData.chartObject.value.info.bpm).toBe(120)
+    expect(io.needsDiscardConfirmation.value).toBe(true)
+
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = vi.fn(() => 'blob:test') })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(() => {
+      throw new Error('failed')
+    })
+    io.saveFile()
+
+    expect(showSnackbar).toHaveBeenLastCalledWith(expect.stringContaining('保存できませんでした'))
+    expect(chartData.chartObject.value.info.bpm).toBe(160)
+    expect(chartData.hasUnsavedChanges.value).toBe(true)
+    expect(chartData.history.entries.value).toHaveLength(1)
+
+    click.mockImplementation(() => {})
+    io.saveFile()
+
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+    chartData.history.undo()
+    expect(chartData.hasUnsavedChanges.value).toBe(true)
+    chartData.history.redo()
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+  })
+
+  it('読み込み待ちの編集で確認し、キャンセルしたファイルの名前を次の書き出しに使わない', () => {
+    const { chartData, io, text } = setupChange()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    io.readFile(new File([''], 'opened.json'))
+    ControlledFileReader.instances[0].complete(text(140))
+    expect(confirm).not.toHaveBeenCalled()
+
+    const candidate = new File([''], 'candidate.json')
+    io.readFile(candidate)
+    chartData.history.run({ label: 'BPM変更' }, () => {
+      chartData.chartObject.value.info.bpm = 160
+    })
+    ControlledFileReader.instances[1].complete(text(220))
+
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(io.fileName.value).toBe('opened.json')
+    expect(chartData.chartObject.value.info.bpm).toBe(160)
+    expect(chartData.hasUnsavedChanges.value).toBe(true)
+    expect(chartData.history.canUndo.value).toBe(true)
+
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = vi.fn(() => 'blob:test') })
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+    io.saveFile()
+    expect(downloads).toEqual(['opened.json'])
+
+    io.readFile(candidate)
+    ControlledFileReader.instances[2].complete(text(220))
+
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(io.fileName.value).toBe('candidate.json')
+    expect(chartData.chartObject.value.info.bpm).toBe(220)
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+    expect(chartData.history.canUndo.value).toBe(false)
+  })
+
+  it.each(['null', '[]', '{"other":[]}', '{"info":[]}', '{"normal":[null]}', '{"extra":[{"type":2,"end":[null]}]}'])(
+    '構造が不正な譜面 %s は確認へ進めず、既存の保存基準を維持する', raw => {
+      const { chartData, io, showSnackbar, text } = setupChange()
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      io.readFile(new File([''], 'opened.json'))
+      ControlledFileReader.instances[0].complete(text(140))
+      chartData.history.run({ label: 'BPM変更' }, () => {
+        chartData.chartObject.value.info.bpm = 160
+      })
+
+      io.readFile(new File([''], 'broken.json'))
+      ControlledFileReader.instances[1].complete(raw)
+
+      expect(showSnackbar).toHaveBeenCalledWith('譜面ファイルを読み込めませんでした')
+      expect(confirm).not.toHaveBeenCalled()
+      expect(io.fileName.value).toBe('opened.json')
+      expect(chartData.chartObject.value.info.bpm).toBe(160)
+      expect(chartData.hasUnsavedChanges.value).toBe(true)
+      chartData.history.undo()
+      expect(chartData.hasUnsavedChanges.value).toBe(false)
+    },
+  )
+
+  it('ロングの子や分岐のoptionを比較し、選択フラグ・内部番号・保存時補完と等価な値を除く', () => {
+    const { chartData, io } = setupChange()
+    const tap = { type: 1, lane: 1, measure: 0, position: 0, split: 4, option: [], end: [] }
+    const leaf = { ...tap, type: 89, measure: 2, option: ['1', '0', 'ease', '2'] }
+    const hold = { ...tap, type: 2, end: [{ ...tap, measure: 1, end: [leaf] }, { ...tap, measure: 2 }] }
+    io.readFile(new File([''], 'long.json'))
+    ControlledFileReader.instances[0].complete(JSON.stringify({ extra: [hold] }))
+
+    const root = chartData.chartObject.value.extra[0]
+    root.index = 999
+    root.isSelected = true
+    root.end[0].option = ['', '', 'linear']
+    chartData.beatHeight.value += 10
+    chartData.isSimulateStop.value = true
+
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+    chartData.history.run({ label: 'ロングの幅を編集' }, () => {
+      root.end[0].end[0].option[3] = '3'
+    })
+    expect(chartData.hasUnsavedChanges.value).toBe(true)
+    chartData.history.undo()
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+  })
+
+  it('仮配置と編集がある新規作成をキャンセルでき、承認時は空の譜面を初期基準にする', () => {
+    const draft = { type: 1, lane: 1 as const, measure: 0, position: 0, split: 4, option: [], end: [] }
+    const preAppendNotes = ref<ExtendedNoteData[]>([])
+    const { chartData, io, text } = setupChange(preAppendNotes)
+    io.readFile(new File([''], 'opened.json'))
+    ControlledFileReader.instances[0].complete(text(140))
+    chartData.history.run({ label: 'BPM変更' }, () => {
+      chartData.chartObject.value.info.bpm = 160
+    })
+    preAppendNotes.value.push(draft)
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    io.newFile()
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('仮配置中のノーツがあります'))
+    expect(io.fileName.value).toBe('opened.json')
+    expect(chartData.chartObject.value.info.bpm).toBe(160)
+    expect(preAppendNotes.value).toHaveLength(1)
+
+    io.newFile()
+
+    expect(io.fileName.value).toBe('default.json')
+    expect(chartData.chartObject.value.info.bpm).toBe(120)
+    expect(chartData.history.canUndo.value).toBe(false)
+    expect(preAppendNotes.value).toHaveLength(0)
+    expect(io.needsDiscardConfirmation.value).toBe(false)
   })
 
   it('読み込み時にinfoと編集情報を正規化し、LNのcurveとwidthを保持する', () => {

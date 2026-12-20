@@ -171,10 +171,14 @@ describe('音札ノーツの全難易度一致警告', () => {
   it('ファイル読込・バックアップ復元に追従し、警告中も保存できる', async () => {
     const data = setup()
     localStorage.setItem('chart-editor__backup', JSON.stringify(data.chartObject.value))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
     const input = wrapper!.findAllComponents(fileInput).find(component => component.props('label') === 'ファイルを選択')!
     input.vm.$emit('update:modelValue', new File(['{}'], 'partial.json'))
     ControlledFileReader.instances[0].complete(JSON.stringify({ easy: [note()] }))
     await nextTick()
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('未保存の譜面変更があります'))
     expect(wrapper!.get(warningSelector).attributes('aria-label'))
       .toBe('音札ノーツ位置が一致していません：RAKU、NORMAL、HARD、EXTRA')
 
@@ -186,7 +190,6 @@ describe('音札ノーツの全難易度一致警告', () => {
     expect(download).toHaveBeenCalledOnce()
     expect(wrapper!.find(warningSelector).exists()).toBe(true)
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     await clickButton('復元')
     expect(wrapper!.find(warningSelector).exists()).toBe(false)
     expect(data.chartObject.value.hard).toHaveLength(1)

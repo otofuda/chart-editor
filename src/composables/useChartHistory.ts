@@ -316,10 +316,12 @@ export function useChartHistory(
     return item.entry
   }
 
+  /** 現在の譜面の比較だけでは検知できない、入力欄に残っている編集を示す。 */
+  const hasUnappliedEdit = computed(() => Boolean(pending.value?.options.isDirty?.()))
+
+  /** 譜面に反映済みの変更も含めて、保留中の編集がUndoの対象になるかを判定する。 */
   const hasPendingChange = computed(() => Boolean(
-    pending.value && (
-      pending.value.options.isDirty?.() || !equal(pending.value.before, chart.value)
-    )
+    pending.value && (hasUnappliedEdit.value || !equal(pending.value.before, chart.value))
   ))
 
   return {
@@ -330,6 +332,7 @@ export function useChartHistory(
     undo,
     redo,
     prepareRestore,
+    hasUnappliedEdit,
     /** 同じ入力欄の更新は編集中の履歴へ含め、それ以外は新しい操作として実行する。 */
     updateEdit<T>(meta: HistoryMeta, mutation: () => T, owner: object): T {
       return pending.value?.options.owner === owner ? mutation() : run(meta, mutation)
