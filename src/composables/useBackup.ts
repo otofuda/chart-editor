@@ -63,9 +63,10 @@ export function useBackup(chartData: ChartData) {
   }
 
   /**
-   * LocalStorage のバックアップから譜面を復元する
+   * LocalStorageのバックアップから譜面を復元し、既存のJSONとの比較基準は保持する。
+   * @param beforeApply - 確認と読み込みが済んだ時点で、競合するファイル操作を中断する
    */
-  function restoreBackup(): void {
+  function restoreBackup(beforeApply?: () => void): void {
     const confirmed = window.confirm(
       'バックアップからデータを復元しますか？(現在の譜面データは失われます)'
     )
@@ -75,6 +76,7 @@ export function useBackup(chartData: ChartData) {
         const parsed = JSON.parse(backupData)
         const restored = normalizeChartData(parsed, difficulties)
         chartData.history.run({ label: 'バックアップから復元', difficulties }, () => {
+          beforeApply?.()
           chartData.history.prepareRestore()
           chartObject.value = restored
         })

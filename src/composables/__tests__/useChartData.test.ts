@@ -123,3 +123,45 @@ describe('normalizeChartData', () => {
     expect(raw).toEqual(original)
   })
 })
+
+describe('JSONを基準にした未保存判定', () => {
+  it('全難易度のノーツ編集を、表示中の難易度に関係なく検知する', () => {
+    const data = useChartData()
+
+    expect(data.hasUnsavedChanges.value).toBe(false)
+
+    for (const difficulty of data.difficulties) {
+      data.chartObject.value[difficulty].push({
+        type: 1, lane: 1, measure: 0, position: 0, split: 8, option: [], end: [],
+      })
+
+      expect(data.hasUnsavedChanges.value, difficulty).toBe(true)
+      data.chartObject.value[difficulty].pop()
+      expect(data.hasUnsavedChanges.value, difficulty).toBe(false)
+    }
+  })
+
+  it('履歴上限と分岐を経たあとも、譜面情報が初期値に戻れば変更なしになる', () => {
+    const data = useChartData()
+
+    for (let offset = 1; offset <= 105; offset++) {
+      data.history.run({ label: 'オフセット変更' }, () => {
+        data.chartObject.value.info.offset = offset
+      })
+    }
+    data.history.undo()
+    expect(data.hasUnsavedChanges.value).toBe(true)
+
+    // 比較基準の履歴を失った状態で分岐し、項目の並びだけが異なるinfoへ戻す。
+    data.history.run({ label: '初期値へ戻す' }, () => {
+      data.chartObject.value.info = { beat: 4, bpm: 120, offset: 0, version: 2 }
+    })
+
+    expect(data.history.canRedo.value).toBe(false)
+    expect(data.hasUnsavedChanges.value).toBe(false)
+    data.history.undo()
+    expect(data.hasUnsavedChanges.value).toBe(true)
+    data.history.redo()
+    expect(data.hasUnsavedChanges.value).toBe(false)
+  })
+})
