@@ -163,7 +163,7 @@
         <section>
           <strong>プレビュー（{{ preview.difficulty.toUpperCase() }}）</strong>
           <v-alert v-if="updated" class="mt-2" type="info" density="compact">
-            譜面または生成結果が変わりました。更新後の内容をもう一度確認してください。
+            拍子や配置状況、生成結果が変わりました。更新後の内容をもう一度確認してください。
           </v-alert>
           <v-alert v-if="preview.error" class="mt-2" type="error" density="compact">
             {{ preview.error }}
@@ -395,7 +395,7 @@ function location(note: NoteData): string {
   return `${note.measure}小節 ${note.position}/${note.split}`
 }
 
-/** 最新結果と一致した場合だけ閉じ、差異があれば更新した内容を再提示する。 */
+/** 確定成功時と対象変更時は閉じ、同じ譜面での再確認時だけ候補を更新する。 */
 function commit(): void {
   const retry = generator.commitGeneratedNotes(config, preview.value)
 

@@ -1349,6 +1349,12 @@ const dialog = ref({
   texture: false,
 })
 
+// 読み込み完了や難易度切替の直後に、旧設定で新しい対象の候補を作らない。
+// 配列内の編集や拍子変更は監視せず、確定時に同じ譜面で再確認する。
+watch([chartObject, currentChart, currentDifficulty, history.revision], () => {
+  dialog.value.generator = false
+}, { flush: 'sync' })
+
 /** 削除はキー・ボタンとも、対象がある場合だけ確認へ進む。 */
 function openSelectionDelete(): void {
   if (selectionNumber.value > 0) {

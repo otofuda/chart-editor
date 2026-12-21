@@ -120,20 +120,28 @@ export function useNoteEditor(
 
   /**
    * 確認済みの結果と一致する場合だけ全件挿入し、既存の仮配置は維持する。
-   * @returns 中止時は再確認用の最新プレビュー、成功時はnull。
+   * @returns 同じ対象での再確認時は最新プレビュー、成功時はnull、対象変更による破棄時はundefined。
    */
   function commitGeneratedNotes(
     config: NoteGeneratorConfig,
     preview: NoteGenerationPreview,
-  ): NoteGenerationPreview | null {
+  ): NoteGenerationPreview | null | undefined {
     return history.run({ label: 'ノーツを一括生成' }, () => {
       // runが保留中の編集を確定してから、配置先と補間結果を再検証する。
+      if (
+        currentChart.value !== preview.chart ||
+        currentDifficulty.value !== preview.difficulty ||
+        history.revision.value !== preview.revision
+      ) {
+        // ダイアログが閉じるまでに確定操作が届いても、新しい対象に旧設定を引き継がない。
+        return undefined
+      }
+
       const latest = previewGeneratedNotes(config)
 
       if (
         latest.error || latest.conflicts.size || preview.error || preview.conflicts.size ||
-        latest.chart !== preview.chart || latest.difficulty !== preview.difficulty ||
-        latest.revision !== preview.revision || latest.excluded !== preview.excluded ||
+        latest.excluded !== preview.excluded ||
         JSON.stringify(latest.beats) !== JSON.stringify(preview.beats) ||
         JSON.stringify(latest.notes) !== JSON.stringify(preview.notes)
       ) {

@@ -407,10 +407,10 @@ describe('生成候補の照合と一括確定', () => {
     expect(commitGeneratedNotes(config, preview)).not.toBeNull()
     config.targets = {}
     data.currentDifficulty.value = 'hard'
-    expect(commitGeneratedNotes(config, preview)).not.toBeNull()
+    expect(commitGeneratedNotes(config, preview)).toBeUndefined()
     data.currentDifficulty.value = 'easy'
     data.history.reset()
-    expect(commitGeneratedNotes(config, preview)).not.toBeNull()
+    expect(commitGeneratedNotes(config, preview)).toBeUndefined()
 
     const beforeRestore = previewGeneratedNotes(config)
     data.history.run({ label: 'BPM変更' }, () => {
@@ -419,7 +419,7 @@ describe('生成候補の照合と一括確定', () => {
     data.history.undo()
     data.history.redo()
 
-    expect(commitGeneratedNotes(config, beforeRestore)).not.toBeNull()
+    expect(commitGeneratedNotes(config, beforeRestore)).toBeUndefined()
     expect(data.currentChart.value).toHaveLength(0)
   })
 

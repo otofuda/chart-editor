@@ -587,6 +587,21 @@ describe('ノーツジェネレーターの確認と確定', () => {
     expect(data.currentChart.value).toHaveLength(0)
   })
 
+  it('難易度を切り替えると閉じ、画面更新前の確定操作でも新しい難易度に挿入しない', async () => {
+    const data = setup([], true)
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const insert = findButton('33個のノーツを挿入', document.querySelector('.generator')!)
+
+    data.currentDifficulty.value = 'hard'
+    insert.click()
+    await settle()
+
+    expect(document.querySelector('.generator')).toBeNull()
+    expect(data.currentChart.value).toHaveLength(0)
+    expect(data.history.entries.value).toHaveLength(0)
+  })
+
   it('確定直前の拍子変更と競合を再提示し、入力を修正するまで挿入しない', async () => {
     const data = setup([], true)
     findButton('ノーツジェネレーター').click()
@@ -622,6 +637,25 @@ describe('ファイル操作と未保存変更の確認', () => {
   beforeEach(() => {
     ControlledFileReader.instances = []
     vi.stubGlobal('FileReader', ControlledFileReader)
+  })
+
+  it('JSONの読み込み待ちに開いたジェネレーターは読み込み成功時に旧設定ごと閉じる', async () => {
+    const data = setup([], true)
+    await chooseChartFile(new File([''], 'next.json'))
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    await fillRealInput(generatorInput('終了measure'), '8')
+
+    ControlledFileReader.instances[0].complete('{"info":{"bpm":140}}')
+    await settle()
+
+    expect(data.chartObject.value.info.bpm).toBe(140)
+    expect(document.querySelector('.generator')).toBeNull()
+    expect(data.currentChart.value).toHaveLength(0)
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    expect(generatorInput('終了measure').value).toBe('2')
   })
 
   it('仮配置だけでも離脱と置換を確認し、キャンセル時はVuetifyのファイル名と仮配置を保持する', async () => {
