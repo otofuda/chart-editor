@@ -1,5 +1,6 @@
 import type { NoteData } from 'chart-types'
 import type { ExtendedNoteData, Measure } from '@/types'
+import { add, compare, fraction, gcd, type Fraction } from './fraction'
 
 /** ドラッグの確定先。配置欄の移動は譜面や選択状態から独立させる。 */
 export type NoteMoveSource = 'chart' | 'draft'
@@ -33,40 +34,6 @@ function cloneNote<T extends NoteData>(note: T): T {
   }
 }
 
-/** 分母の異なるノーツの間隔を、浮動小数点の丸めなしで表す分数。 */
-type Fraction = {
-  /** 分子。 */
-  n: bigint
-  /** 正の分母。 */
-  d: bigint
-}
-
-/** 分数の約分に使う最大公約数を求める。 */
-function gcd(a: bigint, b: bigint): bigint {
-  a = a < 0n ? -a : a
-
-  while (b) {
-    [a, b] = [b, a % b]
-  }
-
-  return a
-}
-
-/** 正の分母を検証し、約分した分数を生成する。 */
-function fraction(n: bigint, d = 1n): Fraction {
-  if (d <= 0n) {
-    throw new Error('不正な split です。')
-  }
-
-  const common = gcd(n, d)
-  return { n: n / common, d: d / common }
-}
-
-/** 二つの分数を加算し、約分した結果を返す。 */
-function add(a: Fraction, b: Fraction): Fraction {
-  return fraction(a.n * b.d + b.n * a.d, a.d * b.d)
-}
-
 /** 小節番号と小節内位置を、小節単位の正確な時刻に変換する。 */
 function time(note: NoteData): Fraction {
   if (
@@ -80,11 +47,6 @@ function time(note: NoteData): Fraction {
     BigInt(note.measure) * BigInt(note.split) + BigInt(note.position),
     BigInt(note.split),
   )
-}
-
-/** 二つの時刻の前後関係を、負・ゼロ・正の値で返す。 */
-function compare(a: Fraction, b: Fraction): bigint {
-  return a.n * b.d - b.n * a.d
 }
 
 /**

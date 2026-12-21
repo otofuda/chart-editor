@@ -115,7 +115,7 @@
             rounded="0"
             data-editor-placement
           >
-            <v-row justify="space-between">
+            <v-row align="center" justify="space-between">
               <v-checkbox
                 v-model="isAutoFollow"
                 label="編集小節を自動追従"
@@ -123,15 +123,27 @@
                 hide-details
                 density="compact"
               ></v-checkbox>
-              <v-btn
-                color="orange"
-                size="small"
-                variant="outlined"
-                append-icon="mdi-plus-circle-outline"
-                @click="appendSimultaneously(appendNote)"
-              >
-                このノートのみを全難易度に同時挿入
-              </v-btn>
+              <div class="append-actions d-flex justify-end ga-2 ml-auto">
+                <v-btn
+                  v-if="canGenerateNotes(appendNote.type)"
+                  color="primary"
+                  size="small"
+                  variant="outlined"
+                  append-icon="mdi-auto-fix"
+                  @click="dialog.generator = true"
+                >
+                  ノーツジェネレーター
+                </v-btn>
+                <v-btn
+                  color="orange"
+                  size="small"
+                  variant="outlined"
+                  append-icon="mdi-plus-circle-outline"
+                  @click="appendSimultaneously(appendNote)"
+                >
+                  このノートのみを全難易度に同時挿入
+                </v-btn>
+              </div>
             </v-row>
             <v-row>
               <!-- 種別を代入する前に変更元を参照し、フリック間で入力済みのoptionを引き継ぐ。 -->
@@ -727,6 +739,14 @@
       </div>
     </div>
 
+    <v-dialog v-model="dialog.generator" width="1080" scrollable aria-label="ノーツジェネレーター">
+      <NoteGeneratorDialog
+        v-if="dialog.generator"
+        :note="appendNote"
+        @close="dialog.generator = false"
+      />
+    </v-dialog>
+
     <v-dialog v-model="dialog.help" width="800" scrollable>
       <v-card rounded="xl" title="エディタの使い方" prepend-icon="mdi-help-circle">
         <template #append>
@@ -1127,6 +1147,8 @@ import DensityGraph from './components/DensityGraph.vue'
 import NoteTypePie from './components/NoteTypePie.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 import HistoryControls from './components/HistoryControls.vue'
+import NoteGeneratorDialog from './components/NoteGeneratorDialog.vue'
+import { canGenerateNotes } from './composables/noteGenerator'
 import { vHistoryField } from './composables/useHistoryField'
 import {
   handlePositionEnter,
@@ -1153,6 +1175,7 @@ import {
   deleteNotesKey,
   cancelNoteKey,
   appendNotesKey,
+  noteGeneratorKey,
   getMovedNoteKey,
   copyNotesToDifficultyKey,
   mirrorMeasureNotesKey,
@@ -1315,6 +1338,7 @@ const { texturePayload, textureTabs, textureCurrentTab, setTexture } = textureDB
 
 // --- ローカル UI 状態 ---
 const dialog = ref({
+  generator: false,
   selectionDelete: false,
   analyzer: false,
   help: false,
@@ -1570,6 +1594,7 @@ provide(chartHistoryKey, history)
 provide(deleteNotesKey, chartData.deleteNotes)
 provide(cancelNoteKey, cancelNote)
 provide(appendNotesKey, appendNotes)
+provide(noteGeneratorKey, noteEditor.generator)
 provide(getMovedNoteKey, getMovedNote)
 provide(copyNotesToDifficultyKey, copyNotesToDifficulty)
 provide(mirrorMeasureNotesKey, mirrorMeasureNotes)
@@ -1601,10 +1626,15 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss">
-#app {
+// ダイアログは #app の外に描画されるため、譜面の書体を明示的に共有する。
+#app,
+.shadow-preview .sheet {
   font-family: "Open Sans", "Noto Sans JP", Avenir, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
   background: #202020;
   .layout-switch {
     flex-shrink: 0;
@@ -1615,6 +1645,20 @@ onBeforeUnmount(() => {
   }
   .append-card {
     margin: 0 -32px;
+  }
+  // 狭い操作パネルでもボタンの左右関係を保ち、ラベルだけを折り返す。
+  .append-actions {
+    max-width: 100%;
+    .v-btn {
+      flex-shrink: 1;
+      height: auto;
+      min-height: 28px;
+      padding-block: 4px;
+    }
+    .v-btn__content {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .panel {
     position: fixed;

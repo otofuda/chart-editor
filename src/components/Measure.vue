@@ -1,14 +1,8 @@
 <template>
-  <div
-    :style="{
-      bottom: `${measure.measurePositionBottom}px`,
-      height: `${measure.measureHeight}px`
-    }"
-    class="measure"
-    :class="{
-      hiddenControl: notes.find(note => note.type === 95 && note.position === 0),
-      isStop: notes.find(note => note.type === 92)
-    }"
+  <MeasureGrid
+    :measure="measure"
+    :hidden-control="notesList.some(note => note.type === 95 && note.position === 0)"
+    :is-stop="notesList.some(note => note.type === 92)"
   >
     <v-menu offset-y :close-on-content-click="false">
       <template v-slot:activator="{ props }">
@@ -101,18 +95,6 @@
       </v-list>
     </v-menu>
 
-    <span
-      class="measure__separator"
-      v-for="n in 4"
-      :key="n"
-      :style="{
-        left: `${n * 60 - 1}px`,
-        height: `${measure.measureHeight}px`
-      }"
-    ></span>
-
-    <span class="measure__number" v-text="measure.measure"></span>
-
     <Note
       v-for="note in dispNotes"
       :key="note.index"
@@ -120,12 +102,13 @@
       :measure="measure"
       :currentChart="notes"
     />
-  </div>
+  </MeasureGrid>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, inject } from 'vue'
 import { type DifficultyString, type ExtendedNoteData, type Measure } from '@/types'
+import MeasureGrid from './MeasureGrid.vue'
 import Note from './Note.vue'
 import {
   deleteNotesKey, appendNotesKey, showSnackbarKey, getMovedNoteKey, copyNotesToDifficultyKey,
@@ -233,40 +216,10 @@ function mirrorAll(): void {
 }
 </script>
 
-<style lang="scss" scoped>
-.measure {
-  width: 300px;
-  background: #303030;
-  color: #ffffff;
+<style scoped>
+.measure .v-btn--icon {
+  color: #c0c0c0;
   position: absolute;
-  right: 60px;
-
-  &:not(.hiddenControl) {
-    box-shadow: inset 0 -1px 0 0 #a0a0a0;
-  }
-
-  &.isStop {
-    background: #572828;
-  }
-
-  &__separator {
-    position: absolute;
-    background: #606060;
-    width: 1px;
-  }
-
-  &__number {
-    position: absolute;
-    bottom: 0;
-    left: 100%;
-    color: #c0c0c0;
-    font-size: 20px;
-  }
-
-  .v-btn--icon {
-    color: #c0c0c0;
-    position: absolute;
-    right: calc(100% + 4px);
-  }
+  right: calc(100% + 4px);
 }
 </style>

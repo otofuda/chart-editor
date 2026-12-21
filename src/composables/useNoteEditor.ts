@@ -2,6 +2,7 @@ import { ref, computed, toRaw } from 'vue'
 import type { NoteData, LaneType } from 'chart-types'
 import type {
   DifficultyString,
+  Measure,
   ColorObject,
   ExtendedNoteData,
   ExtendedChartData,
@@ -10,7 +11,28 @@ import { isDuplicated, getValidatedOptions, isLanelessNote } from './useNoteChec
 import { shiftLongNoteLane, shiftLongNotePosition } from './noteMovement'
 import { isFlickNoteType } from './useNoteTypes'
 import type { useChartData } from './useChartData'
+import { generateNotes, type NoteGenerationResult, type NoteGeneratorConfig } from './noteGenerator'
 
+/** プレビュー時の生成結果と、配置を確認するための読み取り専用の譜面情報。 */
+export interface NoteGenerationPreview extends NoteGenerationResult {
+  /** 生成先の難易度。 */
+  difficulty: DifficultyString
+  /** 生成先の譜面配列。同じ内容での差し替えも検出する。 */
+  chart: readonly ExtendedNoteData[]
+  /** 候補の背景に表示する既存の仮配置。 */
+  drafts: readonly ExtendedNoteData[]
+  /** 生成時の拍子を使ってシャドーを配置するための小節情報。 */
+  measures: readonly Measure[]
+  /** 読み込みやUndo／Redoによる復元の世代。 */
+  revision: number
+}
+
+/** 欠番を再利用せず、一括生成でも採番のための全走査を一度に抑える。 */
+function nextNoteIndex(chart: readonly ExtendedNoteData[]): number {
+  return chart.reduce((max, note) => Math.max(max, note.index ?? 0), 0) + 1
+}
+
+/** 譜面と履歴を共有する編集元。 */
 type ChartData = ReturnType<typeof useChartData>
 
 /**
@@ -81,6 +103,57 @@ export function useNoteEditor(
     },
   })
 
+  /** 画面表示と確定直前で、同じ生成・重複検査を最新の譜面に対して実行する。 */
+  function previewGeneratedNotes(config: NoteGeneratorConfig): NoteGenerationPreview {
+    const chart = currentChart.value
+    const result = generateNotes(config, measureData.value, chart, preAppendNotes.value)
+
+    return {
+      ...result,
+      difficulty: currentDifficulty.value,
+      chart,
+      drafts: preAppendNotes.value,
+      measures: measureData.value,
+      revision: history.revision.value,
+    }
+  }
+
+  /**
+   * 確認済みの結果と一致する場合だけ全件挿入し、既存の仮配置は維持する。
+   * @returns 中止時は再確認用の最新プレビュー、成功時はnull。
+   */
+  function commitGeneratedNotes(
+    config: NoteGeneratorConfig,
+    preview: NoteGenerationPreview,
+  ): NoteGenerationPreview | null {
+    return history.run({ label: 'ノーツを一括生成' }, () => {
+      // runが保留中の編集を確定してから、配置先と補間結果を再検証する。
+      const latest = previewGeneratedNotes(config)
+
+      if (
+        latest.error || latest.conflicts.size || preview.error || preview.conflicts.size ||
+        latest.chart !== preview.chart || latest.difficulty !== preview.difficulty ||
+        latest.revision !== preview.revision || latest.excluded !== preview.excluded ||
+        JSON.stringify(latest.beats) !== JSON.stringify(preview.beats) ||
+        JSON.stringify(latest.notes) !== JSON.stringify(preview.notes)
+      ) {
+        return latest
+      }
+
+      const firstIndex = nextNoteIndex(currentChart.value)
+      const additions = latest.notes.map((note, i) => ({
+        ...note,
+        index: firstIndex + i,
+        isSelected: false,
+      }))
+
+      currentChart.value.push(...additions)
+      showSnackbar(`${additions.length}個のノーツを一括生成しました`)
+
+      return null
+    })
+  }
+
   /**
    * 指定難易度にノートを挿入する内部関数
    * @param targetDifficulty - 挿入先の難易度
@@ -96,10 +169,7 @@ export function useNoteEditor(
         showSnackbar(`${dup}個のノーツと重複しているため、挿入できないノーツがありました`)
         return
       }
-      const index =
-        chart.length === 0
-          ? 1
-          : chart.reduce((max, n) => Math.max(max, n.index ?? 0), 0) + 1
+      const index = nextNoteIndex(chart)
       chart.push({
         isSelected: false,
         ...structuredClone(toRaw(note)),
@@ -134,10 +204,7 @@ export function useNoteEditor(
         showSnackbar(`${dup}個のノーツと重複しているため、配置はキャンセルされました`)
         return
       }
-      const index =
-        preAppendNotes.value.length === 0
-          ? 1
-          : preAppendNotes.value.reduce((max, n) => Math.max(max, n.index ?? 0), 0) + 1
+      const index = nextNoteIndex(preAppendNotes.value)
       preAppendNotes.value.push({
         isSelected: false,
         ...structuredClone(toRaw(note)),
@@ -163,10 +230,7 @@ export function useNoteEditor(
           showSnackbar(`${dup}個のノーツと重複しているため、${difficulty}に挿入できません`)
           return
         }
-        const index =
-          chart.length === 0
-            ? 1
-            : chart.reduce((max, n) => Math.max(max, n.index ?? 0), 0) + 1
+        const index = nextNoteIndex(chart)
         chart.push({
           isSelected: false,
           ...structuredClone(toRaw(note)),
@@ -395,6 +459,7 @@ export function useNoteEditor(
     isAutoFollow,
     getAppendNote,
     appendNoteColorOption,
+    generator: { previewGeneratedNotes, commitGeneratedNotes },
     appendNotes: (...notes: NoteData[]) => history.run(
       { label: 'ノーツを挿入' },
       () => appendNotes(...notes)

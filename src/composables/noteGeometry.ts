@@ -1,4 +1,31 @@
+import type { NoteData } from 'chart-types'
+import type { Measure } from '@/types'
 import { isFlickNoteType } from './useNoteTypes'
+
+/** シャドーとその表示範囲を計算するための小節座標。 */
+export type ShadowMeasure = Pick<Measure, 'measure' | 'measureHeight' | 'measurePositionBottom'>
+
+/** 小節番号順の座標から下端を求める。未作成の小節は末尾の高さで延長する。 */
+export function shadowBottom(note: NoteData, measures: readonly ShadowMeasure[]): number {
+  const target = measures[note.measure]
+  const base = target ?? measures.at(-1)
+
+  if (!base) {
+    return 0
+  }
+
+  const extra = target ? 0 : note.measure - base.measure
+
+  return base.measurePositionBottom + (extra + note.position / note.split) * base.measureHeight
+}
+
+/** テクスチャの上端と画像の描画に同じ高さを使う。小節外の仮配置は末尾の高さを基準にする。 */
+export function shadowTextureHeight(note: NoteData, measures: readonly ShadowMeasure[]): number {
+  const measure = measures[note.measure] ?? measures.at(-1)
+  const scale = Number(note.option[note.type === 90 ? 3 : 2])
+
+  return measure && Number.isFinite(scale) ? measure.measureHeight * scale : 0
+}
 
 /** 擬態先を含まないオプション配列で、横オフセットの分子が入る添字を返す。 */
 export function getOffsetNumeratorIndex(type: number): number | undefined {
