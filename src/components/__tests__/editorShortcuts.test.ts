@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
+import { VCheckbox } from 'vuetify/components/VCheckbox'
 import { VDialog } from 'vuetify/components/VDialog'
 import { VFileInput } from 'vuetify/components/VFileInput'
 import { VList, VListItem, VListItemSubtitle, VListItemTitle } from 'vuetify/components/VList'
@@ -10,6 +11,7 @@ import { VRadio } from 'vuetify/components/VRadio'
 import { VRadioGroup } from 'vuetify/components/VRadioGroup'
 import { VSelect } from 'vuetify/components/VSelect'
 import { VTextField } from 'vuetify/components/VTextField'
+import { VVirtualScroll } from 'vuetify/components/VVirtualScroll'
 import App from '../../App.vue'
 import Preview from '../Preview.vue'
 import Measure from '../Measure.vue'
@@ -190,7 +192,7 @@ function setup(notes: ExtendedNoteData[] = [], realControls = false) {
   vi.spyOn(chartModule, 'useChartData').mockReturnValue(data)
 
   const componentsToRender = [
-    'MeasureComponent', 'v-select', 'v-radio', 'v-radio-group', 'v-text-field', 'v-file-input',
+    'MeasureComponent', 'NoteShadow', 'v-checkbox', 'v-select', 'v-radio', 'v-radio-group', 'v-text-field', 'v-file-input',
     'v-list', 'v-list-item', 'v-list-item-title', 'v-list-item-subtitle',
   ]
   const resolvedStubs = realControls
@@ -202,7 +204,7 @@ function setup(notes: ExtendedNoteData[] = [], realControls = false) {
     global: {
       plugins: [createVuetify({
         components: {
-          VMenu, VDialog, VRadio, VRadioGroup, VSelect, VTextField, VFileInput,
+          VMenu, VDialog, VVirtualScroll, VCheckbox, VRadio, VRadioGroup, VSelect, VTextField, VFileInput,
           VList, VListItem, VListItemTitle, VListItemSubtitle,
         },
         // jsdomのセレクター実装では、Vuetifyのフォーカス捕捉用の :has() を評価できない。
@@ -296,10 +298,364 @@ function requestsBeforeUnload(): boolean {
   return event.defaultPrevented
 }
 
+/** ラベルで指定したVuetifyのメニューを開き、表示された選択肢を選ぶ。 */
+async function chooseSelectOption(field: string, label: string): Promise<void> {
+  const select = wrapper.findAllComponents(VSelect).find(item => item.props('label') === field)!
+
+  await select.get('.v-field').trigger('mousedown', { button: 0 })
+  await settle()
+
+  const options = document.querySelectorAll('.v-menu.v-overlay--active [role="option"]')
+  const option = [...options].find(item => item.textContent?.trim() === label) as HTMLElement
+
+  expect(option).toBeDefined()
+  option.click()
+  await settle()
+}
+
+/** ダイアログ内の開始値・終了値など、項目名を含むラベルで入力欄を特定する。 */
+function generatorInput(label: string): HTMLInputElement {
+  const input = document.querySelector(`.generator input[aria-label="${label}"]`)
+
+  expect(input).toBeInstanceOf(HTMLInputElement)
+
+  return input as HTMLInputElement
+}
+
+/** 譜面の背景や仮配置を含めず、表示中の生成候補の実際の座標と色を調べる。 */
+function generatedShadows(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('.generator .generated .note.shadow')]
+}
+
+/** 仮想スクロールで表示中の見出しと各候補を、読み上げ時と同じ列順で取得する。 */
+function previewRows(): string[][] {
+  const rows = document.querySelectorAll('.generator [role="table"] [role="row"]')
+
+  return [...rows].map(row =>
+    [...row.querySelectorAll('[role="columnheader"], [role="cell"]')].map(cell => cell.textContent?.trim() ?? ''),
+  )
+}
+
+describe('ノーツジェネレーターの確認と確定', () => {
+  it('配置プレビューでも通常譜面と同じ小節番号・停止背景・小節線の非表示を使う', async () => {
+    setup([
+      note({ type: 92, measure: 1 }),
+      note({ index: 2, type: 95, measure: 2, option: ['-1'] }),
+    ], true)
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+
+    const preview = document.querySelector('.generator .shadow-preview')!
+
+    for (const sheet of [wrapper.get('.preview').element, preview]) {
+      const stop = sheet.querySelector('.measure.isStop')!
+      const hidden = sheet.querySelector('.measure.hiddenControl')!
+
+      expect(stop.querySelector('.measure__number')?.textContent).toBe('1')
+      expect(hidden.querySelector('.measure__number')?.textContent).toBe('2')
+      expect(stop.querySelectorAll('.measure__separator')).toHaveLength(4)
+    }
+
+    expect(preview.querySelector('button')).toBeNull()
+  })
+
+  it('区間をスクロールして仮配置と既存ノーツを確認し、調整中も譜面を変更しない', async () => {
+    const data = setup([note({ measure: 3, lane: 2 })], true)
+    await key('Enter')
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+    const viewport = dialog.querySelector<HTMLElement>('.viewport')!
+
+    await fillRealInput(generatorInput('終了measure'), '3')
+
+    expect(dialog.querySelector('.draft .note.shadow')).not.toBeNull()
+    expect(dialog.querySelectorAll('.generated.conflict')).toHaveLength(1)
+    expect(dialog.querySelector('.existing')).toBeNull()
+
+    // 仮配置との重複がある行も、保存値を通常行と同じ列で確認できる。
+    const [header, conflict, next] = previewRows()
+    expect(header).toEqual(['小節・位置', '保存される option'])
+    expect(conflict).toEqual([expect.stringContaining('仮配置と重複'), '省略'])
+    expect(next).toEqual(['1小節 1/32', '省略'])
+
+    // 下から上へ進み、3小節目の既存ノーツと重なるようにレーンを変更する。
+    viewport.scrollTop = -352
+    viewport.dispatchEvent(new Event('scroll'))
+    await settle()
+    expect(dialog.querySelector('.draft')).toBeNull()
+    expect(dialog.querySelector('.existing .note.shadow')).not.toBeNull()
+    expect(dialog.querySelector('.generated.conflict')).toBeNull()
+
+    await fillRealInput(realInput('レーン', dialog), '2')
+
+    expect(viewport.scrollTop).toBe(-352)
+    expect(dialog.querySelector('.generated.conflict .note')?.getAttribute('style')).toContain('bottom: 1200px')
+    expect(findButton('65個のノーツを挿入', dialog).disabled).toBe(true)
+
+    await fillRealInput(generatorInput('開始measure'), '2')
+
+    expect(viewport.scrollTop).toBe(0)
+    expect(generatedShadows()[0].style.bottom).toBe('800px')
+    expect(data.currentChart.value).toHaveLength(1)
+    expect(data.history.entries.value).toHaveLength(0)
+    expect(wrapper.text()).toContain('仮配置：1個')
+  })
+
+  it('右上の閉じるボタンで候補を破棄し、再度開くと挿入フォームの値に戻る', async () => {
+    const data = setup([], true)
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    await fillRealInput(generatorInput('開始measure'), '0')
+
+    const close = document.querySelector<HTMLButtonElement>('button[aria-label="ノーツジェネレーターを閉じる"]')!
+    close.click()
+    await settle()
+
+    expect(document.querySelector('.v-dialog.v-overlay--active')).toBeNull()
+    expect(data.currentChart.value).toHaveLength(0)
+    expect(data.history.entries.value).toHaveLength(0)
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    expect(generatorInput('開始measure').value).toBe('1')
+  })
+
+  it('右フリックの横位置を指定し、プレビューで確認したレーンと分数を挿入する', async () => {
+    const data = setup([], true)
+    await chooseSelectOption('ノート種別', '右フリック')
+    await fillRealInput(realInput('offsetNumer'), '1')
+    await fillRealInput(realInput('offsetDenom'), '2')
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+    await fillRealInput(realInput('配置間隔', dialog), '2')
+
+    realInput('横位置を補間する', dialog).click()
+    await settle()
+    expect(generatorInput('開始レーン').value).toBe('1')
+    expect(generatorInput('開始分子').value).toBe('1')
+    expect(generatorInput('開始分母').value).toBe('2')
+
+    await fillRealInput(generatorInput('終了レーン'), '4')
+    await fillRealInput(generatorInput('終了分母'), '0')
+    expect(dialog.textContent).toContain('分母は0以外')
+    expect(generatedShadows()).toHaveLength(0)
+    expect(findButton('0個のノーツを挿入', dialog).disabled).toBe(true)
+
+    await fillRealInput(generatorInput('終了分母'), '4')
+    expect(generatedShadows().map(el => el.style.left)).toEqual(['30px', '112.5px', '195px'])
+    expect(previewRows()).toEqual([
+      ['小節・位置', '横位置', '保存される option'],
+      ['1小節 0/1', '1 + 1/2', '-1, 1, 2'],
+      ['1小節 1/2', '2 + 7/8', '-1, 7, 8'],
+      ['2小節 0/1', '4 + 1/4', '-1, 1, 4'],
+    ])
+
+    // 時刻と両端を変えず、中央の横位置だけが全距離の1/4に移る。
+    await chooseSelectOption('補間方式', 'Ease In')
+    expect(generatedShadows().map(el => el.style.left)).toEqual(['30px', '71.25px', '195px'])
+    expect(generatedShadows().map(el => el.style.bottom)).toEqual(['400px', '600px', '800px'])
+    expect(data.currentChart.value).toHaveLength(0)
+
+    expect(previewRows()[2]).toEqual(['1小節 1/2', '2 + 3/16', '-1, 3, 16'])
+
+    findButton('3個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value.map(n => [n.lane, ...n.option])).toEqual([
+      [1, '-1', '1', '2'], [2, '-1', '3', '16'], [4, '-1', '1', '4'],
+    ])
+    expect(realInput('offsetDenom').value).toBe('2')
+    expect(data.history.entries.value).toHaveLength(1)
+  })
+
+  it('横位置の指定をオフに戻すと開始・終了の入力を破棄し、元の固定配置を使う', async () => {
+    const data = setup([], true)
+    await chooseSelectOption('ノート種別', '左フリック')
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+    const toggle = realInput('横位置を補間する', dialog)
+
+    toggle.click()
+    await settle()
+    await fillRealInput(generatorInput('開始レーン'), '2')
+    await fillRealInput(generatorInput('終了レーン'), '5')
+    toggle.click()
+    await settle()
+    findButton('33個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value).toHaveLength(33)
+    expect(data.currentChart.value.every(n => n.lane === 1 && n.option.length === 1)).toBe(true)
+  })
+
+  it('区切り線の警告と保存値を確認し、除外後の生成分だけを一括挿入する', async () => {
+    const data = setup([], true)
+    await key('Enter')
+    await chooseSelectOption('ノート種別', '区切り線')
+    await fillRealInput(realInput('measure'), '32')
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+    expect(generatedShadows()).toHaveLength(33)
+    expect(dialog.querySelectorAll('.generated.hidden-head')).toHaveLength(2)
+    const hidden = dialog.querySelectorAll('.measure.hiddenControl .measure__number')
+    expect([...hidden].map(number => number.textContent)).toEqual(['32', '33'])
+    expect(previewRows()[1]).toEqual([expect.stringContaining('小節線非表示'), '-1'])
+    expect(dialog.textContent).toContain('2個の小節頭')
+    expect(dialog.textContent).toContain('-1')
+
+    realInput('speed', dialog).click()
+    await settle()
+    await fillRealInput(generatorInput('speed終了値'), '4.2')
+    realInput('小節頭を除外する', dialog).click()
+    await settle()
+    expect(generatedShadows()).toHaveLength(31)
+    expect(dialog.querySelector('.generated.hidden-head')).toBeNull()
+    expect(dialog.querySelector('.measure.hiddenControl')).toBeNull()
+    expect(dialog.textContent).toContain('小節頭を2個除外')
+    expect(data.currentChart.value).toHaveLength(0)
+
+    findButton('31個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value).toHaveLength(31)
+    expect(data.currentChart.value[0].option).toEqual(['5', '1.1'])
+    expect(data.currentChart.value.at(-1)?.option).toEqual(['5', '4.1'])
+    expect(data.history.entries.value).toHaveLength(1)
+    expect(wrapper.text()).toContain('仮配置：1個')
+    expect(realInput('speed').value).toBe('')
+  })
+
+  it('LEDの色指定をRGBに反映し、Esc・キャンセル時に仮配置や譜面を変更しない', async () => {
+    const data = setup([], true)
+    await chooseSelectOption('ノート種別', 'LED制御')
+    findButton('ノーツジェネレーター').click()
+    await settle()
+
+    const picker = document.querySelectorAll<HTMLInputElement>('.generator input[type=color]')
+    await fillRealInput(picker[0], '#ff0000')
+    await fillRealInput(picker[1], '#ffffff')
+    const green = generatorInput('green終了値')
+
+    expect(generatedShadows()[0].style.background).toBe('rgb(255, 0, 0)')
+    expect(generatedShadows().at(-1)?.style.background).toBe('rgb(255, 255, 255)')
+    expect(green.value).toBe('255')
+    expect(generatorInput('green開始値').value).toBe('0')
+    await key('Enter', { ctrlKey: true }, green)
+    await key('Enter', { isComposing: true }, green)
+    await key('Enter')
+    await key('Escape')
+
+    expect(document.querySelector('.v-dialog.v-overlay--active')).toBeNull()
+    expect(wrapper.text()).toContain('仮配置：0個')
+    expect(realInput('green').value).toBe('81')
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    findButton('キャンセル', document.querySelector('.generator')!).click()
+    await settle()
+
+    expect(data.currentChart.value).toHaveLength(0)
+    expect(data.history.entries.value).toHaveLength(0)
+  })
+
+  it('上限付近でも一覧は表示範囲だけを描画し、件数超過では確定できない', async () => {
+    const data = setup([], true)
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+    const interval = realInput('配置間隔', dialog)
+
+    await fillRealInput(interval, '1023')
+
+    expect(findButton('1024個のノーツを挿入', dialog).disabled).toBe(false)
+    const rows = dialog.querySelectorAll('.v-virtual-scroll .candidate')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.length).toBeLessThan(1024)
+    expect(generatedShadows().length).toBeGreaterThan(0)
+    expect(generatedShadows().length).toBeLessThan(1024)
+
+    await fillRealInput(interval, '1024')
+
+    expect(dialog.textContent).toContain('1024個まで')
+    expect(findButton('0個のノーツを挿入', dialog).disabled).toBe(true)
+    expect(data.currentChart.value).toHaveLength(0)
+  })
+
+  it('難易度を切り替えると閉じ、画面更新前の確定操作でも新しい難易度に挿入しない', async () => {
+    const data = setup([], true)
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const insert = findButton('33個のノーツを挿入', document.querySelector('.generator')!)
+
+    data.currentDifficulty.value = 'hard'
+    insert.click()
+    await settle()
+
+    expect(document.querySelector('.generator')).toBeNull()
+    expect(data.currentChart.value).toHaveLength(0)
+    expect(data.history.entries.value).toHaveLength(0)
+  })
+
+  it('確定直前の拍子変更と競合を再提示し、入力を修正するまで挿入しない', async () => {
+    const data = setup([], true)
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    const dialog = document.querySelector('.generator')!
+
+    data.chartObject.value.info.beat = 3
+    findButton('33個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value).toHaveLength(0)
+    expect(dialog.textContent).toContain('もう一度確認')
+
+    data.currentChart.value.push(note({ measure: 1, position: 0 }))
+    findButton('25個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(findButton('25個のノーツを挿入', dialog).disabled).toBe(true)
+    expect(dialog.textContent).toContain('1個が重複')
+    expect(data.currentChart.value).toHaveLength(1)
+    expect(data.history.entries.value).toHaveLength(0)
+
+    await fillRealInput(realInput('レーン', dialog), '3')
+    findButton('25個のノーツを挿入', dialog).click()
+    await settle()
+
+    expect(data.currentChart.value).toHaveLength(26)
+    expect(data.history.entries.value).toHaveLength(1)
+  })
+})
+
 describe('ファイル操作と未保存変更の確認', () => {
   beforeEach(() => {
     ControlledFileReader.instances = []
     vi.stubGlobal('FileReader', ControlledFileReader)
+  })
+
+  it('JSONの読み込み待ちに開いたジェネレーターは読み込み成功時に旧設定ごと閉じる', async () => {
+    const data = setup([], true)
+    await chooseChartFile(new File([''], 'next.json'))
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    await fillRealInput(generatorInput('終了measure'), '8')
+
+    ControlledFileReader.instances[0].complete('{"info":{"bpm":140}}')
+    await settle()
+
+    expect(data.chartObject.value.info.bpm).toBe(140)
+    expect(document.querySelector('.generator')).toBeNull()
+    expect(data.currentChart.value).toHaveLength(0)
+
+    findButton('ノーツジェネレーター').click()
+    await settle()
+    expect(generatorInput('終了measure').value).toBe('2')
   })
 
   it('仮配置だけでも離脱と置換を確認し、キャンセル時はVuetifyのファイル名と仮配置を保持する', async () => {
@@ -588,22 +944,11 @@ describe('画面からショートカットで編集する', () => {
     setup([], true)
     const select = wrapper.findAllComponents(VSelect).find(select => select.props('label') === 'ノート種別')!
 
-    /** Vuetifyのオーバーレイを開き、表示された種別を選ぶ。 */
-    async function choose(label: string) {
-      await select.get('.v-field').trigger('mousedown', { button: 0 })
-      await settle()
-      const options = document.querySelectorAll('.v-menu.v-overlay--active [role="option"]')
-      const option = [...options].find(item => item.textContent?.trim() === label) as HTMLElement
-      expect(option).toBeDefined()
-      option.click()
-      await settle()
-    }
-
-    await choose('左フリック')
+    await chooseSelectOption('ノート種別', '左フリック')
     await fillRealInput(realInput('width'), '2')
     await fillRealInput(realInput('offsetNumer'), '1')
     await fillRealInput(realInput('orbit'), '-0.8')
-    await choose('下フリック')
+    await chooseSelectOption('ノート種別', '下フリック')
 
     expect(select.props('modelValue')).toBe(7)
     expect(realInput('width').value).toBe('2')

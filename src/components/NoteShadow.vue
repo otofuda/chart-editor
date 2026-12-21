@@ -156,18 +156,25 @@
 
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
-import { type ExtendedNoteData, type Measure } from '@/types'
+import type { ExtendedNoteData } from '@/types'
 import type { NoteData } from 'chart-types'
 import { cancelNoteKey } from '@/composables/injectionKeys'
 import { getCurveType, generateHoldSvgPaths, isFlickNoteType, type CurveType } from '@/composables/useNoteTypes'
-import { getDividerLength, getNoteOffsetPixels, getTextureWidth } from '@/composables/noteGeometry'
+import {
+  getDividerLength,
+  getNoteOffsetPixels,
+  getTextureWidth,
+  shadowBottom,
+  shadowTextureHeight,
+  type ShadowMeasure,
+} from '@/composables/noteGeometry'
 import { noteDragKey } from '@/composables/useNoteDrag'
 import { effectiveNoteType } from '@/composables/noteMovement'
 import { getNoteMotion } from '@/composables/usePreviewNoteMotion'
 
 const props = defineProps<{
   note: ExtendedNoteData
-  measureData: Measure[]
+  measureData: readonly ShadowMeasure[]
   isPreAppend?: boolean // 仮配置ノートかどうか
   /** 配置欄と連動するシャドーだけ、ドラッグと不可視点の操作を有効にする。 */
   isDraggable?: boolean
@@ -326,16 +333,9 @@ function getAbsoluteLeft(note: NoteData | ExtendedNoteData, isEndpoint = false) 
   return getLeft(note, isEndpoint) + 60
 }
 
-function getAbsoluteBottom(note: NoteData | ExtendedNoteData) {
-  const targetMeasure = props.measureData[note.measure]
-  if (targetMeasure) {
-    return targetMeasure.measurePositionBottom + (note.position / note.split) * targetMeasure.measureHeight
-  } else {
-    const lastMeasure = props.measureData.at(-1)
-    if (!lastMeasure) return 0
-    const diff = note.measure - lastMeasure.measure
-    return diff * lastMeasure.measureHeight + lastMeasure.measurePositionBottom + (note.position / note.split) * lastMeasure.measureHeight
-  }
+/** 表示範囲の判定と同じ小節座標で、始点とロングの各ノードを配置する。 */
+function getAbsoluteBottom(note: NoteData): number {
+  return shadowBottom(note, props.measureData)
 }
 
 /**
@@ -496,17 +496,7 @@ const textureSrc = computed(() => {
 })
 
 /** テクスチャノーツの表示高さ（px）。対象小節が存在しない場合は末尾小節を基準にする。 */
-const textureHeight = computed(() => {
-  const targetMeasure = props.measureData[props.note.measure] ?? props.measureData.at(-1)
-  const measureHeight = targetMeasure?.measureHeight ?? 0
-  const scale = Number(drawOptions.value[2])
-
-  if (!Number.isFinite(scale)) {
-    return 0
-  }
-
-  return measureHeight * scale
-})
+const textureHeight = computed(() => shadowTextureHeight(props.note, props.measureData))
 
 /** LED制御ノーツの背景色。ダミーで擬態している場合もdrawOptionsから解決する。 */
 const dispColor = computed(() => {

@@ -1,6 +1,7 @@
 import type { InjectionKey } from 'vue'
 import type { NoteData } from 'chart-types'
 import type { DifficultyString } from '../types'
+import type { useNoteEditor } from './useNoteEditor'
 import type { ChartHistory } from './useChartHistory'
 
 /** 確定済みの譜面編集に対して、画面全体で共有する操作履歴。 */
@@ -43,3 +44,7 @@ export const mirrorMeasureNotesKey: InjectionKey<(measure: number, onlySelected:
 /** 挿入ノート情報をセットする */
 export const setAppendNoteInfoKey: InjectionKey<(object: NoteData) => void> =
   Symbol('setAppendNoteInfo')
+
+/** 生成候補の確認と、確認した結果だけを一括挿入する操作。 */
+export const noteGeneratorKey: InjectionKey<ReturnType<typeof useNoteEditor>['generator']> =
+  Symbol('noteGenerator')

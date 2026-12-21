@@ -82,6 +82,26 @@ export function notesConflict(note: NoteData, target: NoteData): boolean {
   )
 }
 
+/** 仮配置との照合では、確定済みノーツよりも重ねられる組み合わせが限られる。 */
+export function conflictsWithDraft(note: NoteData, target: NoteData): boolean {
+  if (
+    target.measure !== note.measure ||
+    target.lane !== note.lane ||
+    target.position / target.split !== note.position / note.split
+  ) {
+    return false
+  }
+
+  // 異なる種類の左右フリック・テクスチャ・区切り線、および音札とロング始点は共存できる。
+  const stackable = [3, 4, 94, 95]
+
+  return !(
+    (stackable.includes(target.type) && stackable.includes(note.type) && target.type !== note.type) ||
+    (target.type === 5 && note.type === 2) ||
+    (target.type === 2 && note.type === 5)
+  )
+}
+
 /**
  * ノートが重複しているか検査し、重複数を返す純粋関数
  * @param note - 検査するノート
@@ -96,7 +116,6 @@ export function isDuplicated(
   option: ComparatorsOption = { checkPreAppend: true, comparators: null }
 ): number {
   const comparators = option.comparators ?? currentChart
-  const posValue = note.position / note.split
   let cnt = 0
 
   comparators.forEach(target => {
@@ -107,24 +126,7 @@ export function isDuplicated(
 
   if (option.checkPreAppend !== false && preAppendNotes) {
     preAppendNotes.forEach(target => {
-      if (
-        target.measure === note.measure &&
-        target.lane === note.lane &&
-        target.position / target.split === posValue
-      ) {
-        // [フリック|テクスチャ|区切り線]どうしの重複は許容
-        if (
-          [3, 4, 94, 95].includes(target.type) &&
-          [3, 4, 94, 95].includes(note.type) &&
-          target.type !== note.type
-        ) return
-
-        // 音札ノーツとLN始点の重複は許容
-        if (
-          (target.type === 5 && note.type === 2) ||
-          (target.type === 2 && note.type === 5)
-        ) return
-
+      if (conflictsWithDraft(note, target)) {
         cnt++
       }
     })
@@ -234,6 +236,11 @@ const optionDefaults: Record<number, { defaults: string[]; required?: number }> 
   98: { defaults: ['-1'], required: 1 },
   // コメントの場合
   100: { defaults: [''], required: 1 },
+}
+
+/** 省略されたオプションの編集開始値を、保存時と同じ定義から取得する。 */
+export function getDefaultOption(type: number, index: number): string {
+  return optionDefaults[type]?.defaults[index] ?? ''
 }
 
 /**
