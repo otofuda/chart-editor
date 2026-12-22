@@ -16,7 +16,6 @@
         <v-btn
           icon="mdi-close"
           variant="text"
-          :disabled="restoring"
           @click="cancelRestoreConfirmation"
         ></v-btn>
       </template>
@@ -92,7 +91,6 @@
       <v-card-actions class="flex-wrap justify-end ga-2 pa-4">
         <v-btn
           variant="outlined"
-          :disabled="restoring"
           data-testid="backup-confirm-cancel"
           @click="cancelRestoreConfirmation"
         >
@@ -265,8 +263,9 @@
           variant="tonal"
           density="compact"
           rounded="lg"
+          data-testid="backup-legacy-migration-error"
         >
-          旧バックアップの移行に失敗しました：{{ legacyMigrationError }}
+          旧バックアップの移行に失敗しました：{{ legacyMigrationError }}（残っている旧バックアップは一覧から読み取り専用で復元・JSON書き出しできます）
         </v-alert>
 
         <v-alert
@@ -399,7 +398,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { BackupListEntry, DeleteBackupResult } from '../composables/backupStorage'
 import type {
   ConfirmRestoreResult,
@@ -407,6 +406,11 @@ import type {
   PrepareRestoreResult,
 } from '../composables/useBackup'
 import type { DifficultyString } from '../types'
+
+/** 進行中の復元適用を中断するためのキャンセル制御。 */
+interface RestoreCancellation {
+  cancelled: boolean
+}
 
 /** 履歴一覧の各難易度ノーツ数表示に使うラベル定義。 */
 const difficultyBadges: { key: DifficultyString; label: string }[] = [
@@ -430,7 +434,7 @@ const props = defineProps<{
   prepareRestore: (entry: BackupListEntry) => Promise<PrepareRestoreResult>
   confirmRestore: (
     prepared: PreparedBackupRestore,
-    options: { backupCurrent: boolean },
+    options: { backupCurrent: boolean; isCancelled?: () => boolean },
   ) => Promise<ConfirmRestoreResult>
   exportJson: (entry: BackupListEntry) => Promise<boolean>
   deleteEntry: (entry: BackupListEntry) => Promise<DeleteBackupResult>
@@ -450,6 +454,12 @@ const pendingDelete = ref<BackupListEntry | null>(null)
 /** 検証または書き出しの非同期処理中かどうか。 */
 const working = ref(false)
 
+/** 開閉ごとにインクリメントし、閉じた後に完了した非同期読み込み結果の反映を防ぐ。 */
+let dialogSessionId = 0
+
+/** 進行中の復元適用をキャンセルするための制御オブジェクト。 */
+let activeRestoreCancellation: RestoreCancellation | null = null
+
 /** いずれかの非同期処理が進行中の間は二重実行を抑止する。 */
 const busy = computed(() => working.value || props.restoring || props.deleting)
 
@@ -460,10 +470,20 @@ const willChangeExportFileName = computed(() => {
   return Boolean(targetName && targetName !== props.currentFileName)
 })
 
+/** 進行中の復元処理があればキャンセル印を付け、バックアップ完了後の譜面置換を中止させる。 */
+function cancelActiveRestore(): void {
+  if (activeRestoreCancellation) {
+    activeRestoreCancellation.cancelled = true
+    activeRestoreCancellation = null
+  }
+}
+
 /** ダイアログを開いたときに古い確認状態を消して最新の履歴を読み直す。 */
 watch(
   () => props.open,
   (isOpen) => {
+    dialogSessionId++
+    cancelActiveRestore()
     pendingRestore.value = null
     pendingDelete.value = null
 
@@ -472,6 +492,11 @@ watch(
     }
   },
 )
+
+onBeforeUnmount(() => {
+  dialogSessionId++
+  cancelActiveRestore()
+})
 
 /** ファイル名が不明な世代（旧バックアップ等）を表示用文字列へ整える。 */
 function displayFileName(fileName: string | null): string {
@@ -501,9 +526,11 @@ function formatBackupTimestamp(savedAt: string | null): string {
   return `${year}/${month}/${day} ${hours}:${minutes}:${seconds}`
 }
 
-/** ダイアログ開閉の更新を受け取り、閉じるときは未確定の確認状態も破棄する。 */
+/** ダイアログ開閉の更新を受け取り、閉じるときは進行中の復元適用と未確定の確認状態を中止・破棄する。 */
 function handleOpenChange(nextOpen: boolean): void {
   if (!nextOpen) {
+    dialogSessionId++
+    cancelActiveRestore()
     pendingRestore.value = null
     pendingDelete.value = null
   }
@@ -516,8 +543,9 @@ function closeDialog(): void {
   handleOpenChange(false)
 }
 
-/** 復元確認をキャンセルして履歴一覧へ戻る。 */
+/** 復元確認または進行中の復元適用をキャンセルして履歴一覧へ戻る。 */
 function cancelRestoreConfirmation(): void {
+  cancelActiveRestore()
   pendingRestore.value = null
 }
 
@@ -527,10 +555,15 @@ async function handleSelectRestore(entry: BackupListEntry): Promise<void> {
     return
   }
 
+  const session = dialogSessionId
   working.value = true
 
   try {
     const result = await props.prepareRestore(entry)
+
+    if (session !== dialogSessionId || !props.open) {
+      return
+    }
 
     if (result.status === 'ready') {
       pendingRestore.value = result.prepared
@@ -542,7 +575,10 @@ async function handleSelectRestore(entry: BackupListEntry): Promise<void> {
   }
 }
 
-/** 確認済みの復元を実行する。成功時はダイアログを閉じ、中止時は確認状態を破棄して一覧を更新する。 */
+/**
+ * 確認済みの復元を実行する。
+ * 待機中にダイアログが閉じられた・キャンセルされた場合は、バックアップ書き込みだけ完了させて譜面置換は中止する。
+ */
 async function executeRestore(backupCurrent: boolean): Promise<void> {
   const prepared = pendingRestore.value
 
@@ -550,17 +586,38 @@ async function executeRestore(backupCurrent: boolean): Promise<void> {
     return
   }
 
-  const result = await props.confirmRestore(prepared, { backupCurrent })
+  const session = dialogSessionId
+  const cancellation: RestoreCancellation = { cancelled: false }
+  activeRestoreCancellation = cancellation
 
-  if (result.status === 'restored') {
+  try {
+    const result = await props.confirmRestore(prepared, {
+      backupCurrent,
+      isCancelled: () => cancellation.cancelled,
+    })
+
+    if (activeRestoreCancellation === cancellation) {
+      activeRestoreCancellation = null
+    }
+
+    if (cancellation.cancelled || session !== dialogSessionId || !props.open) {
+      return
+    }
+
+    if (result.status === 'restored') {
+      pendingRestore.value = null
+      emit('update:open', false)
+      return
+    }
+
+    // 古い確認状態のまま再実行できないよう破棄し、最新の履歴を再取得する。
     pendingRestore.value = null
-    emit('update:open', false)
-    return
+    await props.refresh()
+  } finally {
+    if (activeRestoreCancellation === cancellation) {
+      activeRestoreCancellation = null
+    }
   }
-
-  // 古い確認状態のまま再実行できないよう破棄し、最新の履歴を再取得する。
-  pendingRestore.value = null
-  await props.refresh()
 }
 
 /** 選択した世代を編集画面へ適用せず通常の譜面JSONとして書き出す。 */
@@ -569,12 +626,13 @@ async function handleExportJson(entry: BackupListEntry): Promise<void> {
     return
   }
 
+  const session = dialogSessionId
   working.value = true
 
   try {
     const exported = await props.exportJson(entry)
 
-    if (!exported) {
+    if (!exported && session === dialogSessionId && props.open) {
       await props.refresh()
     }
   } finally {

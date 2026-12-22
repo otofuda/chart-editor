@@ -997,8 +997,41 @@ export function createBackupStorage(
   }
 
   /**
+   * localStorage に未移行のまま残っている旧バックアップを読み取り専用エントリとして組み立てる。
+   * OPFS利用不可だけでなく、容量不足や書き込み失敗で移行できなかった場合も復元・書き出しできるようにする。
+   */
+  function buildReadOnlyLegacyEntry(includeCorrupted: boolean): BackupListEntry | null {
+    const rawLegacy = readLegacyRaw()
+
+    if (rawLegacy === null) {
+      return null
+    }
+
+    try {
+      return parseLegacyRaw(rawLegacy).summary
+    } catch (legacyError) {
+      if (!includeCorrupted) {
+        return null
+      }
+
+      return {
+        status: 'corrupted',
+        id: 'legacy-corrupted',
+        storageFileName: null,
+        fileName: null,
+        savedAt: null,
+        source: 'legacy',
+        readOnlyLegacy: true,
+        reason: legacyError instanceof Error
+          ? legacyError.message
+          : '旧バックアップのデータが破損しています',
+      }
+    }
+  }
+
+  /**
    * 履歴ダイアログ表示用の世代一覧を取得する。
-   * OPFSが使える場合は先に旧データ移行を試み、使えない場合は残っている旧localStorageだけ読み取り専用で返す。
+   * OPFSが使える場合は先に旧データ移行を試み、原因を問わず未移行のまま残った有効な旧データは読み取り専用で一覧へ含める。
    */
   function listBackups(): Promise<ListBackupsResult> {
     return runSerialized(async (): Promise<ListBackupsResult> => {
@@ -1012,39 +1045,20 @@ export function createBackupStorage(
         dir = await getBackupDirectory(false)
       } catch (error) {
         if (error instanceof BackupStorageError && error.code === 'unavailable') {
-          const fallbackEntries: BackupListEntry[] = []
-          const rawLegacy = readLegacyRaw()
-
-          if (rawLegacy !== null) {
-            try {
-              const loaded = parseLegacyRaw(rawLegacy)
-              fallbackEntries.push(loaded.summary)
-            } catch (legacyError) {
-              fallbackEntries.push({
-                status: 'corrupted',
-                id: 'legacy-corrupted',
-                storageFileName: null,
-                fileName: null,
-                savedAt: null,
-                source: 'legacy',
-                readOnlyLegacy: true,
-                reason: legacyError instanceof Error
-                  ? legacyError.message
-                  : '旧バックアップのデータが破損しています',
-              })
-            }
-          }
+          const legacyEntry = buildReadOnlyLegacyEntry(true)
 
           return {
-            entries: sortBackupEntries(fallbackEntries),
+            entries: legacyEntry ? sortBackupEntries([legacyEntry]) : [],
             opfsAvailable: false,
             legacyCorrupted,
             legacyMigrationError: null,
           }
         }
 
+        const legacyEntry = buildReadOnlyLegacyEntry(false)
+
         return {
-          entries: [],
+          entries: legacyEntry ? sortBackupEntries([legacyEntry]) : [],
           opfsAvailable: false,
           legacyCorrupted,
           legacyMigrationError: error instanceof Error ? error.message : '履歴の読み込みに失敗しました',
@@ -1052,9 +1066,18 @@ export function createBackupStorage(
       }
 
       const entries = dir ? await readAllOpfsEntries(dir) : []
+      const remainingLegacy = buildReadOnlyLegacyEntry(false)
+
+      // 容量不足・書き込み失敗・移行中更新などで localStorage に残った有効な旧データを読み取り専用で取り出せるようにする。
+      if (
+        remainingLegacy &&
+        !entries.some(entry => entry.status === 'valid' && entry.id === remainingLegacy.id)
+      ) {
+        entries.push(remainingLegacy)
+      }
 
       return {
-        entries,
+        entries: sortBackupEntries(entries),
         opfsAvailable: true,
         legacyCorrupted,
         legacyMigrationError,

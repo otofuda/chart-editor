@@ -55,6 +55,7 @@ export type PrepareRestoreResult =
 /** 復元確定処理の結果。 */
 export type ConfirmRestoreResult =
   | { status: 'restored' }
+  | { status: 'aborted-cancelled'; message: string }
   | { status: 'aborted-state-changed'; message: string }
   | { status: 'aborted-backup-failed'; message: string }
 
@@ -156,6 +157,7 @@ export function useBackup(
   const hooks: BackupIntegrationOptions = { ...integration }
 
   let activeSaveCount = 0
+  let activeRestoreCount = 0
 
   /** App.vue の初期化順序に依存せず、useFileIO / useNoteEditor の接続を後から登録する。 */
   function configureIntegration(next: Partial<BackupIntegrationOptions>): void {
@@ -332,13 +334,23 @@ export function useBackup(
 
   /**
    * ユーザーの確認を受けてバックアップを譜面へ適用する。
-   * 必要に応じて現在の譜面を先にバックアップし、失敗や確認後の状態変化があれば置換を中止する。
+   * 必要に応じて現在の譜面を先にバックアップし、失敗・キャンセル・確認後の状態変化があれば置換を中止する。
    * #68 の未保存判定基準（savedJsonKey）は更新しない。
    */
   async function confirmRestoreBackup(
     prepared: PreparedBackupRestore,
-    options: { backupCurrent: boolean },
+    options: { backupCurrent: boolean; isCancelled?: () => boolean },
   ): Promise<ConfirmRestoreResult> {
+    if (options.isCancelled?.()) {
+      const message = '復元をキャンセルしました'
+      showSnackbar(message)
+
+      return {
+        status: 'aborted-cancelled',
+        message,
+      }
+    }
+
     if (hasStateChangedSinceGuard(prepared.guard)) {
       const message = '確認後に譜面または仮配置の状態が変わったため、復元を中止しました'
       showSnackbar(message)
@@ -349,6 +361,7 @@ export function useBackup(
       }
     }
 
+    activeRestoreCount++
     isRestoringBackup.value = true
 
     try {
@@ -375,6 +388,19 @@ export function useBackup(
           }
         }
 
+        // バックアップ書き込み待ち中にダイアログが閉じられた・キャンセルされた場合は置換せず終了する。
+        if (options.isCancelled?.()) {
+          const message = saveResult.status === 'saved'
+            ? '復元をキャンセルしました（現在の譜面のバックアップは完了しています）'
+            : '復元をキャンセルしました'
+          showSnackbar(message)
+
+          return {
+            status: 'aborted-cancelled',
+            message,
+          }
+        }
+
         // 重複スキップはすでに最新世代として保護済みのため、そのまま復元を続行する。
         if (hasStateChangedSinceGuard(guardToVerify)) {
           const message = 'バックアップ保存中に譜面または仮配置の状態が変わったため、復元を中止しました'
@@ -385,13 +411,25 @@ export function useBackup(
             message,
           }
         }
-      } else if (hasStateChangedSinceGuard(guardToVerify)) {
-        const message = '確認後に譜面または仮配置の状態が変わったため、復元を中止しました'
-        showSnackbar(message)
+      } else {
+        if (options.isCancelled?.()) {
+          const message = '復元をキャンセルしました'
+          showSnackbar(message)
 
-        return {
-          status: 'aborted-state-changed',
-          message,
+          return {
+            status: 'aborted-cancelled',
+            message,
+          }
+        }
+
+        if (hasStateChangedSinceGuard(guardToVerify)) {
+          const message = '確認後に譜面または仮配置の状態が変わったため、復元を中止しました'
+          showSnackbar(message)
+
+          return {
+            status: 'aborted-state-changed',
+            message,
+          }
         }
       }
 
@@ -413,7 +451,8 @@ export function useBackup(
 
       return { status: 'restored' }
     } finally {
-      isRestoringBackup.value = false
+      activeRestoreCount--
+      isRestoringBackup.value = activeRestoreCount > 0
     }
   }
 

@@ -676,6 +676,68 @@ describe('useBackup (OPFS世代別バックアップ)', () => {
     }
   })
 
+  it('OPFSの容量不足で旧バックアップの移行に失敗しても、未移行の旧データを読み取り専用で復元・書き出しできる', async () => {
+    let failQuota = false
+    const root = new FakeDirectoryHandle('root', {
+      onBeforeWrite: () => {
+        if (failQuota) {
+          throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        }
+      },
+    })
+    const { chartData, backup } = createEditorSession({ root })
+
+    // 先にOPFSへ既存世代を1件保存しておく。
+    chartData.chartObject.value.info.bpm = 140
+    expect((await backup.saveBackup()).status).toBe('saved')
+
+    // 容量不足状態で localStorage に旧バックアップが残っている状況を再現する。
+    const legacyPayload = JSON.stringify({
+      info: { bpm: 172 },
+      easy: [{ type: 1, lane: 1, measure: 0, position: 0, split: 4, option: [], end: [] }],
+    })
+    localStorage.setItem(LEGACY_BACKUP_STORAGE_KEY, legacyPayload)
+    failQuota = true
+
+    const list = await backup.refreshBackupHistory()
+
+    expect(list.opfsAvailable).toBe(true)
+    expect(list.legacyMigrationError).toContain('容量が不足')
+    expect(localStorage.getItem(LEGACY_BACKUP_STORAGE_KEY)).toBe(legacyPayload)
+
+    // 既存OPFS世代に加えて、未移行の旧バックアップが読み取り専用エントリとして一覧に出る。
+    expect(list.entries).toHaveLength(2)
+    const legacyEntry = list.entries.find(entry => entry.source === 'legacy')!
+    expect(legacyEntry).toBeDefined()
+    expect(legacyEntry.status).toBe('valid')
+    expect(legacyEntry.readOnlyLegacy).toBe(true)
+
+    // 読み取り専用の旧バックアップから直接JSON書き出しできる。
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:legacy-export')
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = createObjectURL
+    })
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+
+    const exported = await backup.exportBackupAsJson(legacyEntry)
+    expect(exported).toBe(true)
+    expect(downloads).toEqual(['backup.json'])
+    const exportedJson = JSON.parse(await readBlobText(createObjectURL.mock.calls[0][0]))
+    expect(exportedJson.info.bpm).toBe(172)
+
+    // 読み取り専用の旧バックアップから譜面へ復元できる。
+    const prepared = await backup.prepareRestoreBackup(legacyEntry)
+    expect(prepared.status).toBe('ready')
+    if (prepared.status === 'ready') {
+      const restored = await backup.confirmRestoreBackup(prepared.prepared, { backupCurrent: false })
+      expect(restored.status).toBe('restored')
+      expect(chartData.chartObject.value.info.bpm).toBe(172)
+    }
+  })
+
   it('analyze でノーツ数・小節ごとの密度・音札数・種別数が正しく計算される', () => {
     const chartData = useChartData()
     const backup = useBackup(chartData)
