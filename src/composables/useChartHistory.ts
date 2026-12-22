@@ -28,11 +28,23 @@ interface EditOptions {
   isDirty?: () => boolean
 }
 
+/** 譜面と同時に Undo/Redo で往復させる付随状態（書き出し名など）の接続口。 */
+export interface HistoryCompanionState<T = unknown> {
+  /** 現在の付随状態を取得する。 */
+  capture: () => T
+  /** 保存済みの付随状態を適用する。 */
+  apply: (state: T) => void
+  /** 2つの付随状態が等しいかを判定する。 */
+  equals: (a: T, b: T) => boolean
+}
+
 /** 操作の前後の譜面を保持する内部データ。 */
 interface StoredEntry {
   entry: HistoryEntry
   before: ExtendedChartData
   after: ExtendedChartData
+  beforeCompanion?: unknown
+  afterCompanion?: unknown
 }
 
 /** 入力欄の確定を待っている編集と、その開始時点の譜面。 */
@@ -40,6 +52,7 @@ interface PendingEdit {
   token: number
   meta: HistoryMeta
   before: ExtendedChartData
+  beforeCompanion?: unknown
   options: EditOptions
 }
 
@@ -111,9 +124,24 @@ export function useChartHistory(
   const pending = shallowRef<PendingEdit | null>(null)
   const beforeRestore = new Set<() => void>()
 
+  let companion: HistoryCompanionState | null = null
   let nextId = 0
   let nextToken = 0
   let depth = 0
+
+  /** 付随状態の現在値を安全に取得する。未接続時は undefined を返す。 */
+  function captureCompanion(): unknown {
+    return companion?.capture()
+  }
+
+  /** 付随状態のスナップショットを比較する。未接続時は常に一致とみなす。 */
+  function companionEquals(a: unknown, b: unknown): boolean {
+    if (!companion) {
+      return true
+    }
+
+    return companion.equals(a, b)
+  }
 
   /** 操作開始時の難易度を基準に、対象と復元後の表示先を確定する。 */
   function metadata(meta: HistoryMeta): HistoryMeta {
@@ -129,8 +157,10 @@ export function useChartHistory(
   }
 
   /** 変化がある操作だけを記録し、Redo側の分岐と上限を超えた履歴を破棄する。 */
-  function record(meta: HistoryMeta, before: ExtendedChartData) {
-    if (equal(before, chart.value)) {
+  function record(meta: HistoryMeta, before: ExtendedChartData, beforeCompanion: unknown) {
+    const afterCompanion = captureCompanion()
+
+    if (equal(before, chart.value) && companionEquals(beforeCompanion, afterCompanion)) {
       return
     }
 
@@ -150,6 +180,8 @@ export function useChartHistory(
         entry,
         before: previous && equal(previous.after, before) ? previous.after : before,
         after: copy(chart.value),
+        beforeCompanion,
+        afterCompanion,
       },
     ]
 
@@ -178,7 +210,7 @@ export function useChartHistory(
       depth--
     }
 
-    record(edit.meta, edit.before)
+    record(edit.meta, edit.before, edit.beforeCompanion)
   }
 
   /**
@@ -200,6 +232,7 @@ export function useChartHistory(
       token,
       meta: metadata(meta),
       before: copy(chart.value),
+      beforeCompanion: captureCompanion(),
       options,
     }
 
@@ -242,15 +275,17 @@ export function useChartHistory(
 
     const resolved = metadata(meta)
     const before = copy(chart.value)
+    const beforeCompanion = captureCompanion()
     depth++
 
     try {
       const result = mutation()
-      record(resolved, before)
+      record(resolved, before, beforeCompanion)
 
       return result
     } catch (error) {
       applySnapshot(before)
+      companion?.apply(beforeCompanion)
       throw error
     } finally {
       depth--
@@ -292,6 +327,7 @@ export function useChartHistory(
 
     prepareRestore()
     applySnapshot(item.before)
+    companion?.apply(item.beforeCompanion)
     difficulty.value = item.entry.displayDifficulty
     cursor.value--
 
@@ -310,6 +346,7 @@ export function useChartHistory(
 
     prepareRestore()
     applySnapshot(item.after)
+    companion?.apply(item.afterCompanion)
     difficulty.value = item.entry.displayDifficulty
     cursor.value++
 
@@ -319,9 +356,19 @@ export function useChartHistory(
   /** 現在の譜面の比較だけでは検知できない、入力欄に残っている編集を示す。 */
   const hasUnappliedEdit = computed(() => Boolean(pending.value?.options.isDirty?.()))
 
+  /** 入力欄などで未確定の編集セッションが開いているかを示す。 */
+  const hasPendingEdit = computed(() => pending.value !== null)
+
+  /** 現在の未確定編集セッションの識別番号。非同期処理中の編集開始を検知する。 */
+  const pendingToken = computed(() => pending.value?.token ?? null)
+
   /** 譜面に反映済みの変更も含めて、保留中の編集がUndoの対象になるかを判定する。 */
   const hasPendingChange = computed(() => Boolean(
-    pending.value && (hasUnappliedEdit.value || !equal(pending.value.before, chart.value))
+    pending.value && (
+      hasUnappliedEdit.value ||
+      !equal(pending.value.before, chart.value) ||
+      !companionEquals(pending.value.beforeCompanion, captureCompanion())
+    )
   ))
 
   return {
@@ -333,6 +380,12 @@ export function useChartHistory(
     redo,
     prepareRestore,
     hasUnappliedEdit,
+    hasPendingEdit,
+    pendingToken,
+    /** 書き出し名など、譜面と一緒に Undo/Redo へ同期させる付随状態を接続する。 */
+    bindCompanionState<T>(adapter: HistoryCompanionState<T>) {
+      companion = adapter as HistoryCompanionState
+    },
     /** 同じ入力欄の更新は編集中の履歴へ含め、それ以外は新しい操作として実行する。 */
     updateEdit<T>(meta: HistoryMeta, mutation: () => T, owner: object): T {
       return pending.value?.options.owner === owner ? mutation() : run(meta, mutation)

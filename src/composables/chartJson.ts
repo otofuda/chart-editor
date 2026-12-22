@@ -74,10 +74,11 @@ function readNote(value: unknown): ExtendedNoteData {
   }
 }
 
-/** ファイルの譜面構造を検証する。省略された難易度やinfoは既存の正規化処理で補う。 */
-export function readChartJson(text: string, difficulties: readonly DifficultyString[]): ChartJsonInput {
-  const value: unknown = JSON.parse(text)
-
+/** JSONオブジェクトとして解析済みの譜面構造を検証する。省略された難易度やinfoは既存の正規化処理で補う。 */
+export function validateChartJsonValue(
+  value: unknown,
+  difficulties: readonly DifficultyString[],
+): ChartJsonInput {
   if (!isJsonObject(value) || !['info', ...difficulties].some(key => Object.hasOwn(value, key))) {
     throw new TypeError('譜面の項目がありません')
   }
@@ -116,4 +117,29 @@ export function readChartJson(text: string, difficulties: readonly DifficultyStr
   }
 
   return chart
+}
+
+/** ファイルの譜面構造を検証する。省略された難易度やinfoは既存の正規化処理で補う。 */
+export function readChartJson(text: string, difficulties: readonly DifficultyString[]): ChartJsonInput {
+  const value: unknown = JSON.parse(text)
+
+  return validateChartJsonValue(value, difficulties)
+}
+
+/** 譜面JSONのダウンロードを要求し、クリック処理の後に一時的なURLを解放する。 */
+export function downloadChartJson(chart: ChartData, name: string): void {
+  const json = JSON.stringify(chart, null, 4)
+  const link = document.createElement('a')
+  const urlApi = URL
+  const url = urlApi.createObjectURL(new Blob([json], { type: 'application/json' }))
+
+  try {
+    link.href = url
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => urlApi.revokeObjectURL?.(url), 0)
+  }
 }

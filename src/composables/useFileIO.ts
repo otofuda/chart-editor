@@ -1,27 +1,16 @@
-import { computed, ref, shallowRef, type Ref } from 'vue'
+import { computed, readonly, ref, shallowRef, type Ref } from 'vue'
 import type { ExtendedChartData, ExtendedNoteData } from '../types'
-import { chartJsonKey, createChartJson, readChartJson } from './chartJson'
+import { chartJsonKey, createChartJson, downloadChartJson, readChartJson } from './chartJson'
 import { normalizeChartData, type useChartData } from './useChartData'
 import { usePersistedRef } from './usePersistedRef'
 
 /** 譜面の状態と保存基準を共有するために使う。 */
 type ChartData = ReturnType<typeof useChartData>
 
-/** ダウンロードを要求し、クリック処理の後に一時的なURLを解放する。 */
-function requestDownload(json: string, name: string): void {
-  const link = document.createElement('a')
-  const urlApi = URL
-  const url = urlApi.createObjectURL(new Blob([json], { type: 'application/json' }))
-
-  try {
-    link.href = url
-    link.download = name
-    document.body.appendChild(link)
-    link.click()
-  } finally {
-    link.remove()
-    setTimeout(() => urlApi.revokeObjectURL?.(url), 0)
-  }
+/** Undo/Redo で譜面と一緒に往復させる書き出し先の状態。 */
+interface FileIdentitySnapshot {
+  loadedFile: File | null
+  customFileName: string | null
 }
 
 /**
@@ -42,11 +31,25 @@ export function useFileIO(
   /** 読み込み成功または新規作成で、現在の譜面を確定したかどうか。 */
   const isLoaded = ref(false)
 
-  /** ファイル選択欄には、読み込みに成功したファイルだけを表示する。 */
+  /** ファイル選択欄には、読み込みに成功した実ファイルだけを表示する。 */
   const loadedFile = shallowRef<File | null>(null)
 
+  /**
+   * 別ファイルのバックアップ復元時に使う書き出し名。
+   * 書き出し名のためだけに架空の File オブジェクトを作らないために分離する。
+   */
+  const customFileName = ref<string | null>(null)
+
+  /** 競合するJSON読み込みの開始や適用を外部（非同期バックアップ復元等）から検知するための連番。 */
+  const readSequence = ref(0)
+
   /** ダウンロードに使う名前。未確定のファイル選択では変わらない。 */
-  const fileName = computed(() => loadedFile.value?.name ?? (isLoaded.value ? 'default.json' : 'default-song.json'))
+  const fileName = computed(() => (
+    customFileName.value ?? loadedFile.value?.name ?? (isLoaded.value ? 'default.json' : 'default-song.json')
+  ))
+
+  /** バックアップ復元により実ファイル選択とは別の書き出し名へ切り替わっているかを示す。 */
+  const hasCustomFileName = computed(() => customFileName.value !== null)
 
   /** 楽曲プレビュー用の Audio オブジェクト */
   const previewAudio = ref(new Audio())
@@ -62,6 +65,19 @@ export function useFileIO(
 
   /** 最新の読み込みだけが譜面を置き換えられるよう、処理中のリーダーを保持する。 */
   let reader: FileReader | undefined
+
+  // 譜面の Undo/Redo に合わせて、loadedFile 参照と書き出し名も同時に往復させる。
+  history.bindCompanionState<FileIdentitySnapshot>({
+    capture: () => ({
+      loadedFile: loadedFile.value,
+      customFileName: customFileName.value,
+    }),
+    apply: (state) => {
+      loadedFile.value = state.loadedFile
+      customFileName.value = state.customFileName
+    },
+    equals: (a, b) => a.loadedFile === b.loadedFile && a.customFileName === b.customFileName,
+  })
 
   /** 読み込みを中断し、既に通知がキューに入っている場合も無効にする。 */
   function cancelRead(): void {
@@ -96,14 +112,29 @@ export function useFileIO(
   function replaceChart(chart: ExtendedChartData, key: string, file: File | null): void {
     // 読み込み待ちの間に再生し直した場合も、適用前に終了する。
     beforeFileChange?.()
+    readSequence.value++
     history.reset(chart)
     markJsonSaved(key)
     loadedFile.value = file
+    customFileName.value = null
     isLoaded.value = true
 
     if (preAppendNotes) {
       preAppendNotes.value = []
     }
+  }
+
+  /**
+   * バックアップ復元時に元ファイル名を書き出し名へ反映する。
+   * ファイル名が不明（旧バックアップ）または現在と同じ場合は変更せず、異なる場合のみ架空Fileを作らず切り替える。
+   */
+  function applyRestoredFileName(nextFileName: string | null): void {
+    if (nextFileName === null || nextFileName === fileName.value) {
+      return
+    }
+
+    loadedFile.value = null
+    customFileName.value = nextFileName
   }
 
   /**
@@ -119,6 +150,7 @@ export function useFileIO(
       return
     }
 
+    readSequence.value++
     const next = new FileReader()
     reader = next
 
@@ -195,7 +227,7 @@ export function useFileIO(
       const chart = createChartJson(chartObject.value)
       const key = chartJsonKey(chart)
 
-      requestDownload(JSON.stringify(chart, null, 4), name)
+      downloadChartJson(chart, name)
       markJsonSaved(key)
     } catch {
       showSnackbar(`ファイル「${name}」を保存できませんでした`)
@@ -222,11 +254,15 @@ export function useFileIO(
 
   return {
     fileName,
+    customFileName: readonly(customFileName),
+    hasCustomFileName,
     isLoaded,
     loadedFile,
+    readSequence: readonly(readSequence),
     needsDiscardConfirmation,
     previewAudio,
     audioVolume,
+    applyRestoredFileName,
     cancelRead,
     readFile,
     newFile,

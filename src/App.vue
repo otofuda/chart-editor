@@ -72,6 +72,14 @@
             </v-col>
           </v-row>
 
+          <div
+            v-if="hasCustomFileName"
+            class="text-caption text-medium-emphasis mb-2"
+            data-testid="export-file-name"
+          >
+            現在の書き出し名：{{ fileName }}
+          </div>
+
           <v-btn-group density="compact" class="difficulty-select">
             <v-btn size="small" theme="dark" color="blue" @click="currentDifficulty = 'raku'">
               RAKU
@@ -1119,6 +1127,23 @@
       </v-card>
     </v-dialog>
 
+    <BackupHistoryDialog
+      v-model:open="dialog.backupHistory"
+      :entries="backupHistoryEntries"
+      :loading="isLoadingBackupHistory"
+      :restoring="isRestoringBackup"
+      :deleting="isDeletingBackup"
+      :opfs-available="opfsAvailable"
+      :legacy-corrupted="legacyCorrupted"
+      :legacy-migration-error="legacyMigrationError"
+      :current-file-name="fileName"
+      :prepare-restore="prepareRestoreBackup"
+      :confirm-restore="confirmRestoreBackup"
+      :export-json="exportBackupAsJson"
+      :delete-entry="deleteBackupGeneration"
+      :refresh="refreshBackupHistory"
+    />
+
     <v-snackbar v-model="snackbar" rounded="lg" vertical>
       {{ snackbarText }}
       <template v-slot:actions>
@@ -1148,6 +1173,7 @@ import NoteTypePie from './components/NoteTypePie.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 import HistoryControls from './components/HistoryControls.vue'
 import NoteGeneratorDialog from './components/NoteGeneratorDialog.vue'
+import BackupHistoryDialog from './components/BackupHistoryDialog.vue'
 import { canGenerateNotes } from './composables/noteGenerator'
 import { vHistoryField } from './composables/useHistoryField'
 import {
@@ -1213,8 +1239,20 @@ const {
   snackbarText,
   logs,
   analysisData,
+  historyEntries: backupHistoryEntries,
+  isLoadingHistory: isLoadingBackupHistory,
+  isRestoringBackup,
+  isDeletingBackup,
+  opfsAvailable,
+  legacyCorrupted,
+  legacyMigrationError,
   showSnackbar,
   saveBackup,
+  refreshBackupHistory,
+  prepareRestoreBackup,
+  confirmRestoreBackup,
+  exportBackupAsJson,
+  deleteBackupGeneration,
   analyze: runAnalyze,
 } = backup
 
@@ -1312,14 +1350,25 @@ const removeHistoryRestore = history.onBeforeRestore(() => {
 onBeforeUnmount(removeHistoryRestore)
 
 const {
-  loadedFile, needsDiscardConfirmation, previewAudio, audioVolume,
-  readFile, cancelRead, saveFile, readAudioFile,
+  fileName, hasCustomFileName, loadedFile, readSequence, needsDiscardConfirmation,
+  previewAudio, audioVolume, applyRestoredFileName, readFile, cancelRead, saveFile, readAudioFile,
 } = useFileIO(
   chartData,
   showSnackbar,
   () => previewRef.value?.stop(),
   preAppendNotes,
 )
+
+backup.configureIntegration({
+  getFileName: () => fileName.value,
+  applyFileName: applyRestoredFileName,
+  beforeApplyRestore: () => {
+    cancelRead()
+    previewRef.value?.stop()
+  },
+  preAppendNotes,
+  getFileReadSequence: () => readSequence.value,
+})
 
 /** Vuetifyが選択を通知した後に実際の入力を空にして、同じファイルの再選択を可能にする。 */
 function resetChartFileInput(event: Event): void {
@@ -1328,9 +1377,9 @@ function resetChartFileInput(event: Event): void {
   }
 }
 
-/** 確認済みのバックアップを適用するときだけ、進行中のJSON読み込みを中断する。 */
+/** バックアップ履歴ダイアログを開き、世代を選択して復元・書き出し・削除できるようにする。 */
 function restoreBackup(): void {
-  backup.restoreBackup(cancelRead)
+  dialog.value.backupHistory = true
 }
 
 const textureDB = useTextureDB(appendNote, showSnackbar)
@@ -1344,6 +1393,7 @@ const dialog = ref({
   help: false,
   logs: false,
   history: false,
+  backupHistory: false,
   checked: false,
   batchcheck: false,
   texture: false,
@@ -1390,7 +1440,9 @@ function isEditorShortcutEnabled(id: EditorShortcutId): boolean {
 useEditorShortcuts({
   undo,
   redo,
-  saveBackup,
+  saveBackup: () => {
+    void saveBackup()
+  },
   togglePlayback: () => previewRef.value?.togglePlayback(),
   toggleAppendMode: () => {
     isAppendMode.value = !isAppendMode.value
@@ -1623,7 +1675,10 @@ watch(needsDiscardConfirmation, needsConfirmation => {
   }
 }, { immediate: true })
 
-onMounted(textureDB.fetchTextures)
+onMounted(() => {
+  void textureDB.fetchTextures()
+  void backup.migrateLegacyOnStartup()
+})
 onBeforeUnmount(() => {
   cancelRead()
   window.removeEventListener('beforeunload', confirmBeforeUnload)

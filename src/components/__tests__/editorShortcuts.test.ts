@@ -17,6 +17,8 @@ import Preview from '../Preview.vue'
 import Measure from '../Measure.vue'
 import * as chartModule from '../../composables/useChartData'
 import { ControlledFileReader } from '../../composables/__tests__/controlledFileReader'
+import { BACKUP_DIRECTORY_NAME } from '../../composables/backupStorage'
+import { FakeDirectoryHandle, stubNavigatorOpfs } from '../../composables/__tests__/fakeOpfs'
 import type { ExtendedNoteData } from '../../types'
 
 vi.mock('vuetify', async importOriginal => ({
@@ -127,9 +129,14 @@ const stubs = {
 
 /** 各テストで描画したアプリ。終了時に解除し、キーリスナーを次のテストへ持ち越さない。 */
 let wrapper: VueWrapper
+/** テストごとのメモリ内OPFSルートと復元関数。 */
+let opfsRoot: FakeDirectoryHandle
+let restoreNavigatorOpfs: (() => void) | undefined
 
 beforeEach(() => {
   localStorage.clear()
+  opfsRoot = new FakeDirectoryHandle('root')
+  restoreNavigatorOpfs = stubNavigatorOpfs(opfsRoot)
   vi.useFakeTimers()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ json: async () => ({ contents: [] }) }))
   vi.stubGlobal('ResizeObserver', class {
@@ -152,6 +159,8 @@ afterEach(() => {
     wrapper.unmount()
   }
   document.body.innerHTML = ''
+  restoreNavigatorOpfs?.()
+  restoreNavigatorOpfs = undefined
   vi.clearAllTimers()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -701,7 +710,11 @@ describe('ファイル操作と未保存変更の確認', () => {
     expect(requestsBeforeUnload()).toBe(true)
 
     await key('s', { ctrlKey: true })
-    expect(JSON.parse(localStorage.getItem('chart-editor__backup')!).info.bpm).toBe(160)
+    await settle()
+    const savedDir = opfsRoot.directories.get(BACKUP_DIRECTORY_NAME)!
+    expect(savedDir).toBeDefined()
+    expect(savedDir.files.size).toBe(1)
+    expect(JSON.parse([...savedDir.files.values()][0]).chart.info.bpm).toBe(160)
     expect(requestsBeforeUnload()).toBe(true)
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
@@ -735,8 +748,12 @@ describe('ファイル操作と未保存変更の確認', () => {
     const pending = ControlledFileReader.instances[1]
     const onPendingLoad = pending.onload
     localStorage.setItem('chart-editor__backup', '{"info":{"bpm":160}}')
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     findButton('復元').click()
+    await settle()
+    ;(document.querySelector('[data-testid="backup-restore-btn"]') as HTMLButtonElement).click()
+    await settle()
+    ;(document.querySelector('[data-testid="backup-confirm-restore-only"]') as HTMLButtonElement).click()
+    await settle()
     pending.complete('{"info":{"bpm":220}}', onPendingLoad)
     await settle()
 
@@ -1121,7 +1138,8 @@ describe('画面からショートカットで編集する', () => {
     expect(guide.textContent).toContain('文字の全選択')
 
     await key('s', { metaKey: true })
-    expect(localStorage.getItem('chart-editor__backup')).not.toBeNull()
+    await settle()
+    expect(opfsRoot.directories.get(BACKUP_DIRECTORY_NAME)?.files.size).toBe(1)
     expect(data.currentChart.value).toHaveLength(1)
   })
 
