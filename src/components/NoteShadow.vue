@@ -46,13 +46,16 @@
       <strong v-if="noteSpeed !== 1" class="speed">x{{ noteSpeed }}</strong>
       <strong v-if="noteOrbit !== 0" class="orbit">&gt;{{ noteOrbit }}</strong>
       <strong v-if="drawType === 97">BEAT {{ drawOptions[0] }}</strong>
-      {{ note.position }}/{{ note.split }}
+      <strong v-if="note.type === 88" class="fx-label" :title="fxLabel(note.option)">
+        {{ fxLabel(note.option) }}
+      </strong>
+      <template v-else>{{ note.position }}/{{ note.split }}</template>
       <strong v-if="drawType === 91">SpObj</strong>
       <strong v-if="drawType === 92">STOP</strong>
       <strong v-if="drawType === 93">WARP {{ drawOptions[0] }}</strong>
       <strong v-if="drawType === 98">BPM {{ drawOptions[0] }}</strong>
       <strong v-if="drawType === 99">EOF</strong>
-      <span v-if="isPreAppend" class="preappend__index">#{{ note.index }}</span>
+      <span v-if="isPreAppend && note.type !== 88" class="preappend__index">#{{ note.index }}</span>
     </span>
 
     <!-- 終点ノーツ（再帰全ノード） -->
@@ -156,9 +159,10 @@
 
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
+import { fxLabel } from '@/composables/fx'
 import type { ExtendedNoteData } from '@/types'
 import type { NoteData } from 'chart-types'
-import { cancelNoteKey } from '@/composables/injectionKeys'
+import { cancelNoteKey, fxMarkerGroupsKey } from '@/composables/injectionKeys'
 import { getCurveType, generateHoldSvgPaths, isFlickNoteType, type CurveType } from '@/composables/useNoteTypes'
 import {
   getDividerLength,
@@ -179,6 +183,11 @@ const props = defineProps<{
   /** 配置欄と連動するシャドーだけ、ドラッグと不可視点の操作を有効にする。 */
   isDraggable?: boolean
 }>()
+
+/** 確定済みFXと同じ行で、仮配置と挿入中のマーカーにも操作幅を確保する。 */
+const fxMarkerGroups = inject(fxMarkerGroupsKey, null)
+/** ドラッグ候補など単独のシャドーには全幅を使う。 */
+const fxGroup = computed(() => fxMarkerGroups?.value.get(props.note) ?? [props.note])
 
 const cancelNote = inject(cancelNoteKey)!
 const noteDrag = inject(noteDragKey, null)
@@ -330,6 +339,9 @@ function getLeft(note: NoteData | ExtendedNoteData, isEndpoint = false) {
 
 /** 小節左の余白60pxを含めた、譜面領域内の左端座標（px）を返す。 */
 function getAbsoluteLeft(note: NoteData | ExtendedNoteData, isEndpoint = false) {
+  if (note.type === 88) {
+    return 60 + fxGroup.value.indexOf(props.note) * getWidth(note)
+  }
   return getLeft(note, isEndpoint) + 60
 }
 
@@ -380,6 +392,10 @@ function getWidth(note: NoteData | ExtendedNoteData, isEndpoint = false) {
   // 区切り線
   if (nodeDrawType === 95) {
     return 60 * getDividerLength(Number(nodeOptions[0]) || 1, note.position)
+  }
+
+  if (nodeDrawType === 88) {
+    return 300 / fxGroup.value.length
   }
 
   // LED制御

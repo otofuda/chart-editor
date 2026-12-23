@@ -211,6 +211,8 @@
               </v-col>
             </v-row>
 
+            <FxFields v-if="appendNote.type === 88" :note="appendNote" draft />
+
             <!-- オプション入力欄(汎用) -->
             <div
               v-for="(opt, i) in noteOptionsForAppendNote"
@@ -1156,6 +1158,7 @@
 </template>
 
 <script setup lang="ts">
+import FxFields from './components/FxFields.vue'
 import {
   ref,
   computed,
@@ -2043,6 +2046,25 @@ onBeforeUnmount(() => {
       border-top: 20px solid #ec80f0;
     }
   }
+  &.type88 {
+    z-index: 98;
+    height: 0;
+    border-top: 3px dashed #54dfdc;
+    background: transparent;
+    text-align: center;
+
+    // 他の制御のラベルは線の下に出るため、FXの説明だけを線の上に置く。
+    .fx-label {
+      position: absolute;
+      bottom: 3px;
+      left: 0;
+      width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+  }
   &.type89 {
     height: 0;
     background: transparent;
@@ -2130,9 +2152,20 @@ onBeforeUnmount(() => {
     }
   }
 }
+.playing .note.type88,
+.preview.detail.capture_mode .note.type88 {
+  display: none;
+}
+
 .preview.detail .note {
   color: #f0f0f0;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.preview.checkbox .note.type88 .fx-label {
+  padding-right: 16px;
+}
+.preview.checkbox .note.type88 input[type="checkbox"] {
+  z-index: 1;
 }
 .preview.checkbox .note input[type="checkbox"] {
   display: block;

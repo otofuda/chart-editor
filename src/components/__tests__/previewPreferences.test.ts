@@ -6,6 +6,7 @@ import { VBtnGroup } from 'vuetify/components/VBtnGroup'
 import App from '../../App.vue'
 import Preview from '../Preview.vue'
 import { showSnackbarKey } from '../../composables/injectionKeys'
+import { chartJsonKey, createChartJson } from '../../composables/chartJson'
 import { useChartData } from '../../composables/useChartData'
 import { useFileIO } from '../../composables/useFileIO'
 
@@ -233,6 +234,35 @@ describe('分割レイアウトのプレビュー操作', () => {
     const button = (text: string) => wrapper.findAll('.control button').find(button => button.text().endsWith(text))!
     return { wrapper, viewport, scrollTo, button }
   }
+
+  it.each([false, true])('途中小節の2倍速再生で先行FXを復元し、難易度切替時に解除する（分割=%s）', async contained => {
+    localStorage.setItem('chart-editor__playback-rate', '2')
+    const { wrapper, button } = makePreview(contained)
+    const data = useChartData()
+    data.chartObject.value.easy = [
+      { type: 88, lane: -1, measure: 0, position: 0, split: 4, option: ['note', 'glowIntensity', '3'], end: [] },
+      { type: 88, lane: -1, measure: 1, position: 0, split: 4, option: ['lane', 'alpha', '0', '500'], end: [] },
+    ]
+    data.markJsonSaved(chartJsonKey(createChartJson(data.chartObject.value)))
+    await wrapper.setProps({ currentChart: data.currentChart.value, currentDifficulty: 'easy' })
+    await input(wrapper, '再生開始小節').setValue('2')
+    await input(wrapper, 'エフェクトをプレビュー').setValue(true)
+
+    // 第2小節の1小節前からカウントインするので、開始直後は譜面時刻2000ms。
+    await button('再生').trigger('click')
+    await vi.advanceTimersByTimeAsync(128)
+    const stage = wrapper.get<HTMLElement>('.preview-stage').element
+
+    expect(stage.style.getPropertyValue('--fx-glow')).toContain('6px')
+    expect(Number(stage.style.getPropertyValue('--fx-lane'))).toBeCloseTo(0.488, 1)
+    await vi.advanceTimersByTimeAsync(144)
+    expect(stage.style.getPropertyValue('--fx-lane')).toBe('0')
+
+    await wrapper.setProps({ currentDifficulty: 'hard' })
+    expect(stage.classList.contains('fx-active')).toBe(false)
+    expect(stage.style.getPropertyValue('--fx-glow')).toBe('')
+    expect(data.hasUnsavedChanges.value).toBe(false)
+  })
 
   it.each([false, true])('小節ジャンプの対象を実際のスクロール領域に合わせる（分割=%s）', contained => {
     const { wrapper, viewport } = makePreview(contained)

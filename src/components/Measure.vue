@@ -97,6 +97,8 @@
 
     <Note
       v-for="note in dispNotes"
+      ref="markers"
+      @select-fx="selectFx"
       :key="note.index"
       :note="note"
       :measure="measure"
@@ -120,6 +122,16 @@ const props = defineProps<{
   measure: Measure
   currentDifficulty?: DifficultyString
 }>()
+
+/** 同時刻の一覧から選んだノーツのメニューを開く。 */
+const markers = ref<InstanceType<typeof Note>[]>([])
+
+/** 配列の表示順が変わっても内部番号で識別する。 */
+function selectFx(index: number) {
+  for (const marker of markers.value) {
+    marker.openFx(index)
+  }
+}
 
 const deleteNotes = inject(deleteNotesKey)!
 const appendNotes = inject(appendNotesKey)!
@@ -171,15 +183,20 @@ function doMoveAll() {
   if (onlySelected.value) {
     targets = targets.filter(note => note.isSelected)
   }
-  const idx = targets.map(note => note.index)
-  if ((props.currentDifficulty ?? 'easy') === copyToDifficulty.value) {
-    appendNotes(...targets.map(note => getMovedNote({ ...note }, copyToMeasure.value)))
-    deleteNotes(...idx)
+  const moved = targets.map(note => getMovedNote({ ...note }, copyToMeasure.value))
+  const sameDifficulty = (props.currentDifficulty ?? 'easy') === copyToDifficulty.value
+  const inserted = sameDifficulty
+    ? appendNotes(...moved)
+    : copyNotesToDifficulty(copyToDifficulty.value, ...moved)
+
+  // 重複や未対応FXで挿入できなかったノーツは元の小節に残す。
+  const indices = targets.flatMap((note, i) =>
+    inserted.has(i) && note.index != null ? [note.index] : [])
+  if (indices.length) {
+    deleteNotes(...indices)
+  }
+  if (sameDifficulty && inserted.size === targets.length) {
     showSnackbar(`対象の${targets.length}ノーツに対して、${props.measure.measure}小節 => ${copyToMeasure.value}小節へ移動処理を行いました（ロングノーツを除く）`)
-  } else {
-    // 各movedNoteを取得して対象難易度に複製
-    copyNotesToDifficulty(copyToDifficulty.value, ...targets.map(note => getMovedNote({ ...note }, copyToMeasure.value)))
-    deleteNotes(...idx)
   }
 }
 

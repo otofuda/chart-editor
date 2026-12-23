@@ -1,4 +1,5 @@
 import { ref, computed } from 'vue'
+import { setNoteType } from './fx'
 import type { NoteData, LaneType } from 'chart-types'
 import type { ExtendedNoteData, DifficultyString } from '../types'
 import type { useChartData } from './useChartData'
@@ -266,7 +267,7 @@ export function useSelection(
       showSnackbar('対象ノーツがありません(Type一括変更)')
       return
     }
-    targets.forEach((note: ExtendedNoteData) => (note.type = t))
+    targets.forEach((note: ExtendedNoteData) => setNoteType(note, t))
     showSnackbar(`Type:${t}への一括変更を実行しました`)
   }
 
@@ -276,7 +277,7 @@ export function useSelection(
    */
   function selectionChangeLane(lane: LaneType): void {
     const targets = chartObject.value[currentDifficulty.value].filter(
-      (note) => note.isSelected && ![2, 5].includes(note.type)
+      (note) => note.isSelected && ![2, 5, 88].includes(note.type)
     )
     if (targets.length === 0) {
       showSnackbar('対象ノーツがありません(Lane一括変更)')
@@ -293,7 +294,7 @@ export function useSelection(
   function selectionAddLane(diff: number): void {
     const d = Number(diff)
     const targets = chartObject.value[currentDifficulty.value].filter(
-      (note) => note.isSelected && ![2, 5].includes(note.type)
+      (note) => note.isSelected && ![2, 5, 88].includes(note.type)
     )
     if (targets.length === 0) {
       showSnackbar('対象ノーツがありません(Lane一括加算)')

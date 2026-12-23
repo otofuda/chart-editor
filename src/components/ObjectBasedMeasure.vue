@@ -52,7 +52,8 @@
                 :items="noteTypes"
                 hide-details
                 label="ノート種別"
-                v-model="note.type"
+                :model-value="note.type"
+                @update:model-value="value => change('ノーツ種別を変更', () => setNoteType(note, value))"
                 align="left"
                 variant="outlined"
                 density="compact"
@@ -61,6 +62,7 @@
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="note.lane"
+                :disabled="note.type === 88"
                 label="lane"
                 variant="outlined"
                 density="compact"
@@ -75,6 +77,7 @@
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="note.position"
+                v-history-field="field('ノーツの位置を変更')"
                 label="position"
                 variant="outlined"
                 density="compact"
@@ -85,6 +88,7 @@
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="note.split"
+                v-history-field="field('ノーツの分割数を変更')"
                 label="split"
                 variant="outlined"
                 density="compact"
@@ -94,6 +98,13 @@
             </v-col>
           </v-row>
 
+          <v-alert
+            v-if="note.type === 88 && isDuplicated(note, notes ?? [], [])"
+            type="warning" density="compact"
+          >
+            同じ位置に同じFXパラメーターがあります。
+          </v-alert>
+          <FxFields v-if="note.type === 88" :note="note" />
           <v-row v-for="(opt, optIdx) in noteOptions(note)" :key="`option_${optIdx}`" class="my-0">
             <v-text-field
               v-model="note.option[optIdx]"
@@ -135,10 +146,13 @@
 </template>
 
 <script setup lang="ts">
+import FxFields from './FxFields.vue'
+import { fxLabel, setNoteType } from '@/composables/fx'
+import { useHistoryFields, vHistoryField } from '@/composables/useHistoryField'
 import { ref, inject } from 'vue'
 import { type DifficultyString, type ExtendedNoteData, type Measure } from '@/types'
 import { noteTypes, noteOptions } from '@/composables/useNoteTypes'
-import { hasError } from '@/composables/useNoteCheck'
+import { hasError, isDuplicated } from '@/composables/useNoteCheck'
 import { deleteNotesKey, otofudaWarningKey, showSnackbarKey } from '@/composables/injectionKeys'
 
 const props = defineProps<{
@@ -153,6 +167,8 @@ const deleteNotes = inject(deleteNotesKey)!
 const showSnackbar = inject(showSnackbarKey)!
 const getOtofudaWarning = inject(otofudaWarningKey, () => false)
 
+/** Object表示でも選択操作と数値の連続入力を別々の履歴にする。 */
+const { field, change } = useHistoryFields()
 const localMeasures = ref<Record<string, number>>({})
 
 function getNoteKey(note: ExtendedNoteData, index: number): string {
@@ -174,7 +190,9 @@ function setLocalMeasure(note: ExtendedNoteData, index: number, val: number) {
 
 function commitMeasure(note: ExtendedNoteData, index: number) {
   const key = getNoteKey(note, index)
-  note.measure = localMeasures.value[key]
+  change('小節番号を変更', () => {
+    note.measure = localMeasures.value[key]
+  })
 }
 
 function deleteNote(note: ExtendedNoteData) {
@@ -184,6 +202,10 @@ function deleteNote(note: ExtendedNoteData) {
 }
 
 function noteTypeName(note: ExtendedNoteData) {
+  if (note.type === 88) {
+    return fxLabel(note.option)
+  }
+
   if (note.type !== 90) {
     return noteTypes.find(t => t.value === note.type)?.title || '---'
   } else {

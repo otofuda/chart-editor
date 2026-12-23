@@ -8,18 +8,15 @@ export function isPreviewEventRecent(delay: number, playbackRate: number): boole
   return delay <= 50 * playbackRate
 }
 
-/** 譜面上の到達時刻ごとに、表示・コンボ・音のイベントをまとめる。 */
-export function buildPreviewEvents(
-  chart: ExtendedNoteData[],
-  measures: Measure[],
-  defaultLEDColor: string,
-  end?: PreviewEnd,
-): PreviewEvents {
-  const events: PreviewEvents = {}
+/** FXと打鍵イベントで同じ到達時刻とEOFの境界を使用する。 */
+export function previewTiming(measures: readonly Measure[], end?: PreviewEnd) {
   /** 到達時刻は小節のBPM・拍子、STOP・WARPを反映した譜面時刻で求める。 */
   const timingOf = (note: NoteData): number | null => {
     const measure = measures[note.measure]
-    if (!measure) return null
+    if (!measure) {
+      return null
+    }
+
     const timing = measure.measureReachTime + note.position / note.split * measure.measureLength
     return Number.isFinite(timing) ? timing : null
   }
@@ -29,6 +26,19 @@ export function buildPreviewEvents(
     return !end || note.measure < end.measure ||
       (note.measure === end.measure && note.position / note.split <= end.fraction)
   }
+
+  return { timingOf, isWithinEnd }
+}
+
+/** 譜面上の到達時刻ごとに、表示・コンボ・音のイベントをまとめる。 */
+export function buildPreviewEvents(
+  chart: ExtendedNoteData[],
+  measures: Measure[],
+  defaultLEDColor: string,
+  end?: PreviewEnd,
+): PreviewEvents {
+  const events: PreviewEvents = {}
+  const { timingOf, isWithinEnd } = previewTiming(measures, end)
 
   // タイミングをkeyにイベント情報をセット
   const ensureEvent = (timing: number): PreviewEvent => events[timing] ??= {

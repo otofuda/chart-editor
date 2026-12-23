@@ -10,12 +10,15 @@
       @scroll="handleViewportScroll"
     >
       <div
+        ref="stage"
         class="preview-stage"
+        :class="{ 'fx-active': fxActive }"
         :style="contained ? {
           minHeight: `${viewportHeight}px`,
           height: isPreviewing ? `${viewportHeight}px` : undefined
         } : undefined"
       >
+        <PreviewFx ref="fxLayer" :height="viewportHeight" />
         <!-- プレビュー(オブジェクト表示) -->
         <div
           v-if="isObjectBasedPreview"
@@ -124,11 +127,12 @@
       </div>
     </div>
 
+    <Teleport :to="stage || 'body'" :disabled="!fxActive">
     <!-- 再生エフェクトは表示領域に固定し、横方向だけ譜面に追従させる。 -->
     <div
       class="preview-effects"
       :style="contained ? {
-        left: `${effectsLeft}px`,
+        left: `${fxActive ? 0 : effectsLeft}px`,
         height: `${viewportHeight}px`,
         '--guide-shift': `${viewportHeight * 0.12}px`
       } : undefined"
@@ -215,6 +219,8 @@
         }"
       ></div>
     </div>
+
+    </Teleport>
 
     <!-- 操作設定の状態を保ったまま、専用領域を使う場合は操作パネルへ移動する。 -->
     <Teleport
@@ -321,6 +327,12 @@
                 hide-details
                 density="compact"
               ></v-checkbox>
+              <v-checkbox
+                v-model="previewFx"
+                label="エフェクトをプレビュー"
+                hide-details
+                density="compact"
+              />
               <v-checkbox
                 v-model="isPlayGuide"
                 label="小節ガイド音を再生"
@@ -459,11 +471,14 @@ import {
   type PreviewEvents
 } from '../types'
 
+import PreviewFx from './PreviewFx.vue'
+import { buildFxTimeline } from '@/composables/fxTimeline'
 import MeasureComponent from './Measure.vue'
 import ObjectBasedMeasure from './ObjectBasedMeasure.vue'
 import LongNote from './LongNote.vue'
 import NoteShadow from './NoteShadow.vue'
-import { showSnackbarKey, chartHistoryKey } from '@/composables/injectionKeys'
+import { groupFxMarkers } from '@/composables/fx'
+import { showSnackbarKey, chartHistoryKey, fxMarkerGroupsKey } from '@/composables/injectionKeys'
 import { buildPreviewEvents, createPreviewEventPlayer, isPreviewEventRecent } from '@/composables/usePreviewEvents'
 import {
   createPreviewPlayback,
@@ -766,8 +781,57 @@ watch(hidden, (v) => writeLegacyNumber('chart-editor__hidden', v))
 
 const chart = computed(() => props.currentChart ?? [])
 const measures = computed(() => props.measureData ?? [])
+
+/** 配置段階にかかわらず同じ高さで、確定済みのものから左に並べる。 */
+const fxMarkerGroups = computed(() => groupFxMarkers(
+  chart.value,
+  props.preAppendNotes ?? [],
+  props.appendNote ? [props.appendNote] : [],
+))
+provide(fxMarkerGroupsKey, fxMarkerGroups)
+
 /** 難易度・オフセット・表示倍率の変化を反映した譜面の終了位置。 */
 const previewEnd = computed(() => getPreviewEnd(chart.value, measures.value))
+
+/** 保存対象外の表示設定。初回起動時は点滅や反転を発生させない。 */
+const previewFx = usePersistedRef('chart-editor__preview-fx', false)
+/** 合成対象は操作パネルを除く原寸ステージ。 */
+const stage = ref<HTMLElement | null>(null)
+/** 譜面DOMの再描画を避けるため描画層だけを直接更新する。 */
+const fxLayer = ref<InstanceType<typeof PreviewFx> | null>(null)
+/** 可視範囲での合成が必要なときだけ既存のLED等をステージに移す。 */
+const fxActive = ref(false)
+/** OFFの間はFXのイベント構築も遅延させる。 */
+const fxTimeline = computed(() => buildFxTimeline(chart.value, measures.value, previewEnd.value))
+/** 補間中に変化したスタイルだけを書き換える。 */
+let previousFxStyle: Record<string, string> = {}
+/** 再生準備中に前回の譜面時刻を使わないためのフラグ。 */
+let hasFrame = false
+
+/** プレビューの確定した時刻を使い、無効化したフレームでは描画を取り除く。 */
+function drawFx() {
+  const timeline = previewFx.value && hasFrame ? fxTimeline.value : undefined
+  if (!stage.value || !fxLayer.value || (!timeline?.size && !fxActive.value)) {
+    return
+  }
+
+  const style = fxLayer.value.render(timeline, lastChartTime)
+  for (const name of Object.keys(previousFxStyle)) {
+    if (!(name in style)) {
+      stage.value.style.removeProperty(name)
+    }
+  }
+  for (const [name, value] of Object.entries(style)) {
+    if (previousFxStyle[name] !== value) {
+      stage.value.style.setProperty(name, value)
+    }
+  }
+
+  previousFxStyle = style
+  fxActive.value = Object.keys(style).length > 0 || fxLayer.value.hasOverlay
+}
+
+watch(previewFx, drawFx)
 
 /** ドラッグの吸着にノーツ自身の split を使う設定を保存する。 */
 const useOwnDragSplit = usePersistedRef('chart-editor__drag-own-split', false)
@@ -851,6 +915,8 @@ function updatePreview(time: number, endOvershoot?: number) {
   const end = previewEnd.value
   const chartTime = end ? Math.min(time, end.time) : time
   lastChartTime = chartTime
+  hasFrame = true
+  drawFx()
   drawPreviewPosition(getDrawingPosition(chartTime))
 
   if (isPreviewFinished.value || (endOvershoot === undefined &&
@@ -990,6 +1056,8 @@ function clearNotePlayback() {
 /** 編集へ戻るときに、楽曲と補助音を含むセッション全体を破棄する。 */
 function clearPlayback() {
   playback.stop()
+  hasFrame = false
+  drawFx()
   isPreviewFinished.value = false
   noteMotion.reset()
   clearNotePlayback()
@@ -1407,6 +1475,27 @@ const entireHeight = computed(() => getEntireChartHeight(measures.value))
       overflow-y: hidden;
     }
   }
+}
+.preview-stage.fx-active {
+  display: block;
+  width: 420px;
+  background: #202020;
+  overflow: clip;
+  isolation: isolate;
+  transform: translateZ(0);
+
+  :deep(.note:is(.type1, .type2, .type3, .type4, .type5, .type6, .type7)),
+  :deep(.note-midpoint),
+  :deep(.long-note-svg > g) {
+    filter: var(--fx-glow, none);
+  }
+}
+.preview-host:not(.contained) .preview-stage.fx-active {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  height: 100vh;
+  z-index: 110;
 }
 .control.contained {
   position: static;

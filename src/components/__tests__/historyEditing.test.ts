@@ -361,3 +361,55 @@ describe('小節メニューと履歴一覧', () => {
     expect(wrapper.text()).toContain('現在位置：開始状態')
   })
 })
+
+describe('同じ位置のFX操作', () => {
+  it('LEDと共存するFXを一覧から切り替え、対象の値だけを編集して取り消す', async () => {
+    const { data, global } = setup(Note, [
+      note({ type: 88, lane: -1, option: ['glitch', 'invertBlend', '0.3'] }),
+      note({ type: 88, lane: -1, index: 2, option: ['screen', 'invertBlend', '0.4'] }),
+      note({ type: 96, lane: -1, index: 3, option: ['1', '2', '3'] }),
+    ])
+    const wrapper = mount(Measure, {
+      props: { notes: data.currentChart.value, measure: data.measureData.value[0], currentDifficulty: 'easy' },
+      global: { ...global, stubs: { ...stubs, 'v-checkbox': input } },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+
+    const markers = wrapper.findAll('.note.type88')
+    expect(markers[0].attributes('style')).not.toEqual(markers[1].attributes('style'))
+    await markers[0].trigger('click')
+    await wrapper.get('input[aria-label="同じ位置のFX"]').setValue('2')
+    await nextTick()
+
+    const value = wrapper.get<HTMLInputElement>('.fx-fields input[aria-label="値"]')
+    expect(value.element.value).toBe('0.4')
+    value.element.focus()
+    await value.setValue('0.7')
+    value.element.blur()
+
+    expect(data.currentChart.value.map(item => item.option[2])).toEqual(['0.3', '0.7', '3'])
+    data.history.undo()
+    expect(data.currentChart.value[1].option[2]).toBe('0.4')
+    data.history.redo()
+    expect(data.currentChart.value[1].option[2]).toBe('0.7')
+  })
+
+  it('別難易度の同項目に衝突したFXは移動元から消さない', async () => {
+    const source = note({ type: 88, lane: -1, option: ['lane', 'alpha', '0.5'] })
+    const { data, global } = setup(Note, [source])
+    data.chartObject.value.hard = [{ ...source, option: ['lane', 'alpha', '1'] }]
+    const wrapper = mount(Measure, {
+      props: { notes: data.currentChart.value, measure: data.measureData.value[0], currentDifficulty: 'easy' },
+      global,
+    })
+    wrappers.push(wrapper)
+
+    await wrapper.get('input[aria-label="複製先難易度"]').setValue('hard')
+    await wrapper.findAll('button').find(button => button.text() === '移動')!.trigger('click')
+
+    expect(data.chartObject.value.easy[0].option[2]).toBe('0.5')
+    expect(data.chartObject.value.hard).toHaveLength(1)
+    expect(data.chartObject.value.hard[0].option[2]).toBe('1')
+  })
+})

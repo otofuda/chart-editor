@@ -762,3 +762,28 @@ describe('useBackup (OPFS世代別バックアップ)', () => {
     expect(backup.analysisData.value.typeCount[94]).toBe(1)
   })
 })
+
+it('FXの有効な遷移と未対応の指定を同じ世代から復元し判定数から除外する', async () => {
+  const root = new FakeDirectoryHandle('root')
+  const { chartData, backup } = createEditorSession({ root })
+  const options = [
+    ['glitch', 'rgbSplit', '20', '500', 'easeOut'],
+    ['future', 'unknown', 'bad', '', 'next'],
+  ]
+  chartData.chartObject.value.easy = options.map((option, index) => ({
+    type: 88, lane: -1, measure: 1, split: 4, position: 0, end: [], index, option,
+  }))
+
+  await backup.saveBackup()
+  chartData.chartObject.value.easy = []
+  const list = await backup.refreshBackupHistory()
+  const prepared = await backup.prepareRestoreBackup(list.entries[0])
+  if (prepared.status !== 'ready') {
+    throw new Error('FXを含む世代を読み込めませんでした')
+  }
+  await backup.confirmRestoreBackup(prepared.prepared, { backupCurrent: false })
+  backup.analyze()
+
+  expect(chartData.chartObject.value.easy.map(note => note.option)).toEqual(options)
+  expect(backup.analysisData.value.notesCount).toBe(0)
+})
