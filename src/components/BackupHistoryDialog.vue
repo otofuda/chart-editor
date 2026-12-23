@@ -274,7 +274,7 @@
           density="compact"
           rounded="lg"
         >
-          Ctrl+S（Cmd+S）で保存した世代を新しい順に表示します（通常は最新50件を保持）。バックアップはブラウザ内のローカル保存であり、サイトデータの削除で失われます。
+          Ctrl+S（Cmd+S）で保存した履歴を新しい順に表示しています（最新50件まで保存されます。破損した履歴は自動では消えません）。バックアップはこのブラウザ内に保存されるため、サイトデータを削除すると消えます。
         </v-alert>
 
         <div v-if="loading" class="py-6 text-center text-medium-emphasis">
