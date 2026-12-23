@@ -54,7 +54,7 @@ const stubs = {
   'v-switch': checkbox,
   'v-text-field': textField,
   'v-file-input': fileInput,
-  'v-dialog': true,
+  'v-dialog': activator,
   'v-btn': defineComponent({ setup: (_, { slots }) => () => h('button', slots.default?.()) }),
   'v-icon': defineComponent({ setup: (_, { slots }) => () => h('i', { class: 'v-icon' }, slots.default?.()) }),
   EndForm: true, LongNote: true, NoteShadow: true, DensityGraph: true,
@@ -191,6 +191,17 @@ describe('音札ノーツの全難易度一致警告', () => {
     expect(wrapper!.find(warningSelector).exists()).toBe(true)
 
     await clickButton('復元')
+    await vi.waitFor(() => {
+      expect(wrapper!.find('[data-testid="backup-restore-btn"]').exists()).toBe(true)
+    })
+    await wrapper!.get('[data-testid="backup-restore-btn"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper!.find('[data-testid="backup-confirm-restore-only"]').exists()).toBe(true)
+    })
+    await wrapper!.get('[data-testid="backup-confirm-restore-only"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(data.chartObject.value.hard).toHaveLength(1)
+    })
     expect(wrapper!.find(warningSelector).exists()).toBe(false)
     expect(data.chartObject.value.hard).toHaveLength(1)
   })

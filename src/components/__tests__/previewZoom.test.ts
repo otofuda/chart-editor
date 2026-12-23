@@ -433,10 +433,20 @@ describe('ハイスピード変更時の中央小節位置保持', () => {
     })
     wrappers.push(wrapper)
 
-    // バックアップから復元して0〜9小節（全体4000px）の譜面を作る
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    // バックアップ履歴ダイアログから復元して0〜9小節（全体4000px）の譜面を作る
     const restoreButton = wrapper.findAll('button').find(b => b.text().trim() === '復元')!
     await restoreButton.trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="backup-restore-btn"]').exists()).toBe(true)
+    })
+    await wrapper.get('[data-testid="backup-restore-btn"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="backup-confirm-restore-only"]').exists()).toBe(true)
+    })
+    await wrapper.get('[data-testid="backup-confirm-restore-only"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="backup-restore-confirm"]').exists()).toBe(false)
+    })
     await nextTick()
 
     vi.spyOn(wrapper.get('.preview').element, 'getBoundingClientRect').mockImplementation(() => {
