@@ -1,4 +1,4 @@
-import type { InjectionKey } from 'vue'
+import type { ComputedRef, InjectionKey } from 'vue'
 import type { NoteData } from 'chart-types'
 import type { DifficultyString } from '../types'
 import type { useNoteEditor } from './useNoteEditor'
@@ -19,12 +19,16 @@ export const otofudaWarningKey: InjectionKey<(note: NoteData) => string | false>
 export const deleteNotesKey: InjectionKey<(...indices: number[]) => void> =
   Symbol('deleteNotes')
 
+/** 同じ譜面位置の確定・仮配置・挿入中のFXを横に並べるための表示順。 */
+export const fxMarkerGroupsKey: InjectionKey<ComputedRef<ReadonlyMap<NoteData, readonly NoteData[]>>> =
+  Symbol('fxMarkerGroups')
+
 /** 仮配置をキャンセルする */
 export const cancelNoteKey: InjectionKey<(index: number) => void> =
   Symbol('cancelNote')
 
-/** ノートを譜面に追加する */
-export const appendNotesKey: InjectionKey<(...notes: NoteData[]) => void> =
+/** ノートを譜面に追加し、挿入できた引数の添字を返す。 */
+export const appendNotesKey: InjectionKey<(...notes: NoteData[]) => Set<number>> =
   Symbol('appendNotes')
 
 /** ノートを別の小節に移動した場合の新しいノートオブジェクトを返す */
@@ -32,9 +36,9 @@ export const getMovedNoteKey: InjectionKey<
   (oldNote: NoteData, newMeasure: number) => NoteData
 > = Symbol('getMovedNote')
 
-/** ノートを指定難易度にコピーする */
+/** ノートを指定難易度にコピーし、挿入できた引数の添字を返す。 */
 export const copyNotesToDifficultyKey: InjectionKey<
-  (targetDifficulty: DifficultyString | null, ...targets: NoteData[]) => void
+  (targetDifficulty: DifficultyString | null, ...targets: NoteData[]) => Set<number>
 > = Symbol('copyNotesToDifficulty')
 
 /** 現在難易度の操作元小節に始点があるノーツをまとめて左右反転する。 */

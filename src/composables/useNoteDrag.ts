@@ -9,6 +9,7 @@ import {
 import type { NoteData } from 'chart-types'
 import type { ExtendedNoteData, Measure } from '@/types'
 import type { ChartHistory } from './useChartHistory'
+import { notesConflict } from './useNoteCheck'
 import { hasOpenEditorOverlay, isIgnoredKeyboardEvent } from './useEditorShortcuts'
 import {
   calculateNoteMove,
@@ -220,6 +221,18 @@ export function useNoteDrag(options: {
       Math.abs(dx) >= 4,
       Math.abs(dy) >= 4,
     )
+
+    // 一緒に移動するFXの元位置は空くため、移動対象外との衝突だけを検査する。
+    const { changes, source } = candidate.value
+    if (source === 'chart' && !candidate.value.error && changes.some(change => change.value.type === 88)) {
+      const moving = new Set(changes.map(change => change.source))
+      for (const { value } of changes) {
+        if (value.type === 88 && options.chart.value.some(other => !moving.has(other) && notesConflict(value, other))) {
+          candidate.value.error = '移動先に同じFXパラメーターがあります。'
+          break
+        }
+      }
+    }
   }
 
   /** 操作中のポインターだけを追跡し、移動開始後は捕捉と自動スクロールを有効にする。 */

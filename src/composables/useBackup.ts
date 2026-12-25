@@ -1,4 +1,5 @@
 import { ref, type Ref } from 'vue'
+import { fxWarnings } from './useNoteCheck'
 import { noteTypes } from './useNoteTypes'
 import { normalizeChartData, type useChartData } from './useChartData'
 import { chartJsonKey, createChartJson, downloadChartJson } from './chartJson'
@@ -447,7 +448,8 @@ export function useBackup(
         }
       })
 
-      showSnackbar('バックアップから復元しました')
+      const warning = fxWarnings(restoredChart, difficulties)
+      showSnackbar('バックアップから復元しました' + warning)
 
       return { status: 'restored' }
     } finally {

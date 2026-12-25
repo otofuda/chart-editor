@@ -7,7 +7,8 @@ import type {
   ExtendedNoteData,
   ExtendedChartData,
 } from '../types'
-import { isDuplicated, getValidatedOptions, isLanelessNote } from './useNoteCheck'
+import { initFx } from './fx'
+import { hasError, isDuplicated, getValidatedOptions, isLanelessNote } from './useNoteCheck'
 import { shiftLongNoteLane, shiftLongNotePosition } from './noteMovement'
 import { isFlickNoteType } from './useNoteTypes'
 import type { useChartData } from './useChartData'
@@ -30,6 +31,11 @@ export interface NoteGenerationPreview extends NoteGenerationResult {
 /** 欠番を再利用せず、一括生成でも採番のための全走査を一度に抑える。 */
 function nextNoteIndex(chart: readonly ExtendedNoteData[]): number {
   return chart.reduce((max, note) => Math.max(max, note.index ?? 0), 0) + 1
+}
+
+/** FXのコピー元・仮配置の内部番号は、挿入先で同じノーツを意味しない。 */
+function insertionTarget(note: NoteData): ExtendedNoteData {
+  return note.type === 88 ? { ...note, index: null } : note
 }
 
 /** 譜面と履歴を共有する編集元。 */
@@ -163,14 +169,21 @@ export function useNoteEditor(
   }
 
   /**
-   * 指定難易度にノートを挿入する内部関数
+   * 指定難易度に挿入し、移動元を安全に削除できるよう成功した入力の添字を返す。
    * @param targetDifficulty - 挿入先の難易度
    * @param notes - 挿入するノート配列
    */
-  function insertInto(targetDifficulty: DifficultyString, notes: NoteData[]): void {
-    notes.forEach((note: NoteData) => {
+  function insertInto(targetDifficulty: DifficultyString, notes: NoteData[]): Set<number> {
+    const inserted = new Set<number>()
+    notes.forEach((note, inputIndex) => {
+      const error = note.type === 88 && hasError(note)
+      if (error) {
+        showSnackbar(error)
+        return
+      }
+
       const chart = chartObject.value[targetDifficulty] as ExtendedNoteData[]
-      const dup = isDuplicated(note as ExtendedNoteData, chart, [], {
+      const dup = isDuplicated(insertionTarget(note), chart, [], {
         checkPreAppend: false,
       })
       if (dup) {
@@ -184,17 +197,24 @@ export function useNoteEditor(
         index,
         option: getValidatedOptions(note),
       })
+      inserted.add(inputIndex)
     })
+
+    return inserted
   }
 
   /**
    * ノーツを現在の難易度に挿入する
    * @param notes - 挿入するノート
    */
-  function appendNotes(...notes: NoteData[]): void {
-    insertInto(currentDifficulty.value, notes)
-    showSnackbar(`${notes.length}個のノートの挿入を試行しました`)
+  function appendNotes(...notes: NoteData[]) {
+    const inserted = insertInto(currentDifficulty.value, notes)
+    if (inserted.size === notes.length) {
+      showSnackbar(`${notes.length}個のノートの挿入を試行しました`)
+    }
     preAppendNotes.value = []
+
+    return inserted
   }
 
   /**
@@ -203,8 +223,14 @@ export function useNoteEditor(
    */
   function placeNotes(...notes: NoteData[]): void {
     notes.forEach((note: NoteData) => {
+      const error = note.type === 88 && hasError(note)
+      if (error) {
+        showSnackbar(error)
+        return
+      }
+
       const dup = isDuplicated(
-        note as ExtendedNoteData,
+        insertionTarget(note),
         currentChart.value,
         preAppendNotes.value
       )
@@ -228,10 +254,16 @@ export function useNoteEditor(
    */
   function appendSimultaneously(...notes: NoteData[]): void {
     notes.forEach((note: NoteData) => {
+      const error = note.type === 88 && hasError(note)
+      if (error) {
+        showSnackbar(error)
+        return
+      }
+
       let difficultyCount = 0
       difficulties.forEach((difficulty: DifficultyString) => {
         const chart = chartObject.value[difficulty] as ExtendedNoteData[]
-        const dup = isDuplicated(note as ExtendedNoteData, chart, [], {
+        const dup = isDuplicated(insertionTarget(note), chart, [], {
           comparators: chart,
         })
         if (dup) {
@@ -303,6 +335,9 @@ export function useNoteEditor(
           appendNote.value.option = ['-1']
         }
         break
+      case 88:
+        initFx(appendNote.value)
+        break
       case 90:
         appendNote.value.option = ['1']
         break
@@ -337,6 +372,10 @@ export function useNoteEditor(
    * appendNote のレーンを左に移動する
    */
   function appendNoteToLeft(): void {
+    if (appendNote.value.type === 88) {
+      return
+    }
+
     const lane = Math.max(appendNote.value.lane - 1, 1) as LaneType
     appendNote.value.lane = lane
   }
@@ -345,6 +384,10 @@ export function useNoteEditor(
    * appendNote のレーンを右に移動する
    */
   function appendNoteToRight(): void {
+    if (appendNote.value.type === 88) {
+      return
+    }
+
     const lane = Math.min(appendNote.value.lane + 1, 5) as LaneType
     appendNote.value.lane = lane
   }
@@ -438,10 +481,14 @@ export function useNoteEditor(
   function copyNotesToDifficulty(
     targetDifficulty: DifficultyString | null,
     ...targets: NoteData[]
-  ): void {
-    insertInto(targetDifficulty || currentDifficulty.value, targets)
+  ) {
+    const inserted = insertInto(targetDifficulty || currentDifficulty.value, targets)
     preAppendNotes.value = []
-    showSnackbar(`${targets.length}個のノートの挿入を試行しました`)
+    if (inserted.size === targets.length) {
+      showSnackbar(`${targets.length}個のノートの挿入を試行しました`)
+    }
+
+    return inserted
   }
 
   /**

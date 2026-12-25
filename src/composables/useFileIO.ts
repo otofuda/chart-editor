@@ -1,6 +1,7 @@
 import { computed, readonly, ref, shallowRef, type Ref } from 'vue'
 import type { ExtendedChartData, ExtendedNoteData } from '../types'
 import { chartJsonKey, createChartJson, downloadChartJson, readChartJson } from './chartJson'
+import { fxWarnings } from './useNoteCheck'
 import { normalizeChartData, type useChartData } from './useChartData'
 import { usePersistedRef } from './usePersistedRef'
 
@@ -191,6 +192,10 @@ export function useFileIO(
 
       if (confirmed) {
         replaceChart(parsed, key, actual)
+        const warning = fxWarnings(parsed, difficulties)
+        if (warning) {
+          showSnackbar(warning)
+        }
       }
     }
     next.onerror = fail

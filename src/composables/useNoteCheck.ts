@@ -1,3 +1,4 @@
+import { fxConflict, fxError } from './fx'
 import type { NoteData } from 'chart-types'
 import type { DifficultyString, ExtendedChartData, ExtendedNoteData } from '../types'
 
@@ -60,6 +61,10 @@ export function notesConflict(note: NoteData, target: NoteData): boolean {
     return false
   }
 
+  if (note.type === 88 || target.type === 88) {
+    return fxConflict(note, target)
+  }
+
   // テクスチャは装飾なので、重ねてOK
   if (target.type === 94 || note.type === 94) {
     return false
@@ -90,6 +95,10 @@ export function conflictsWithDraft(note: NoteData, target: NoteData): boolean {
     target.position / target.split !== note.position / note.split
   ) {
     return false
+  }
+
+  if (note.type === 88 || target.type === 88) {
+    return fxConflict(note, target)
   }
 
   // 異なる種類の左右フリック・テクスチャ・区切り線、および音札とロング始点は共存できる。
@@ -144,19 +153,60 @@ export function hasError(note: NoteData): string | false {
   else if (note.position < 0) return 'positionの値は0以上である必要があります。'
   else if (note.position >= note.split) return 'positionの値はsplitの値未満である必要があります。'
   else if (
-    [91, 92, 93, 96, 97, 98, 99, 100].includes(note.type) && note.lane !== -1
+    isLanelessNote(note) && note.lane !== -1
   ) return 'このノートタイプではレーン位置は-1である必要があります。'
   else if (
     note.type === 5 && note.lane !== 3
   ) return '音札ノートのレーン位置は3である必要があります。'
   else if (
-    ![91, 92, 93, 96, 97, 98, 99, 100, 5].includes(note.type) &&
+    !isLanelessNote(note) && note.type !== 5 &&
     (typeof note.lane !== 'number' || isNaN(note.lane) || note.lane < 0 || note.lane > 6)
   ) return '不正なノートのレーン位置です。'
   else if (
-    ![1, 2, 3, 4, 5, 6, 7, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100].includes(note.type)
+    ![1, 2, 3, 4, 5, 6, 7, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100].includes(note.type)
   ) return '不正なノートタイプです。'
-  else return false
+
+  if (note.type === 88) {
+    return note.end.length ? 'FXに終点は指定できません。' : fxError(note.option)
+  }
+
+  return false
+}
+
+/** 読み込み時に、別の難易度や表示範囲外にあるFXの問題も通知する。 */
+export function fxWarnings(chart: ExtendedChartData, difficulties: readonly DifficultyString[]) {
+  let invalid = 0
+  let duplicates = 0
+
+  for (const difficulty of difficulties) {
+    const seen = new Set<string>()
+    for (const note of chart[difficulty]) {
+      if (note.type !== 88) {
+        continue
+      }
+
+      if (hasError(note)) {
+        invalid++
+        continue
+      }
+
+      const key = JSON.stringify([note.measure, note.position / note.split, ...note.option.slice(0, 2)])
+      if (seen.has(key)) {
+        duplicates++
+      }
+      seen.add(key)
+    }
+  }
+
+  const messages: string[] = []
+  if (invalid) {
+    messages.push(`未対応・不正なFX ${invalid}件を再生から除外します。`)
+  }
+  if (duplicates) {
+    messages.push(`重複FX ${duplicates}件は配列の後の指定を優先します。`)
+  }
+
+  return messages.join(' ')
 }
 
 /**
@@ -165,6 +215,11 @@ export function hasError(note: NoteData): string | false {
  */
 export function getValidatedOptions(note: NoteData): string[] {
   const type = Number(note.type)
+  // 不明・不正なFXの原文を補完や文字列変換で失わない。
+  if (type === 88 && fxError(note.option)) {
+    return [...note.option]
+  }
+
   // optionはStringの配列
   const option = Array.from(note.option ?? [], value => value == null ? '' : String(value))
   // option: []
@@ -217,6 +272,7 @@ const optionDefaults: Record<number, { defaults: string[]; required?: number }> 
   5: { defaults: ['1'] },
   6: { defaults: ['-1', '0', '1', '1', '0'], required: 1 },
   7: { defaults: ['-1', '0', '1', '1', '0'], required: 1 },
+  88: { defaults: ['', '', '', '0', 'linear'], required: 3 },
   89: { defaults: ['1', '0', 'linear', '1'] },
   90: { defaults: ['1'] },
   91: { defaults: ['', '', ''] },
@@ -256,10 +312,12 @@ function normalizeNote(note: NoteData, isEndpoint: boolean): NoteData {
   const option = getValidatedOptions(note)
 
   // type: 5 は lane: 3
-  // type: 91, 92, 93, 96, 97, 98, 99, 100 は lane: -1
+  // type: 88, 91, 92, 93, 96, 97, 98, 99, 100 は lane: -1
   let lane = Number(note.lane) as NoteData['lane']
   if (type === 5) lane = 3
-  if ([91, 92, 93, 96, 97, 98, 99, 100].includes(type)) lane = -1
+  if (isLanelessNote({ ...note, type })) {
+    lane = -1
+  }
 
   // ロング、ロングダミー、またはロング内の終点ネストは再帰的にバリデーション
   const isLongRoot = !isEndpoint && (type === 2 || (type === 90 && option[0] === '2'))
@@ -284,5 +342,5 @@ function normalizeNote(note: NoteData, isEndpoint: boolean): NoteData {
  * @param note - 検査するノート
  */
 export function isLanelessNote(note: NoteData): boolean {
-  return [91, 92, 93, 96, 97, 98, 99, 100].includes(note.type)
+  return [88, 91, 92, 93, 96, 97, 98, 99, 100].includes(note.type)
 }

@@ -3,6 +3,7 @@ import { defineComponent, h, nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import { VMenu } from 'vuetify/components/VMenu'
+import { VCheckbox } from 'vuetify/components/VCheckbox'
 import { VSwitch } from 'vuetify/components/VSwitch'
 import type { ExtendedNoteData, Measure } from '../../types'
 import {
@@ -120,13 +121,13 @@ function setup(restored: boolean, chart?: ExtendedNoteData[]) {
     },
     global: {
       plugins: [createVuetify()],
-      components: { VMenu, VSwitch },
+      components: { VMenu, VSwitch, VCheckbox },
       stubs: {
         ...Object.fromEntries([
           'v-expansion-panels', 'v-expansion-panel', 'v-expansion-panel-title',
           'v-expansion-panel-text', 'v-card', 'v-card-text', 'v-card-actions',
           'v-list', 'v-list-item', 'v-list-item-title', 'v-icon', 'v-divider',
-          'v-spacer', 'v-radio-group', 'v-radio', 'v-checkbox', 'v-text-field',
+          'v-spacer', 'v-radio-group', 'v-radio', 'v-text-field',
           'v-slider', 'v-tooltip', 'v-textarea', 'v-select', 'v-row', 'v-col',
         ].map(name => [name, layout])),
         'v-btn': defineComponent({
@@ -236,4 +237,109 @@ describe('実際のVuetify入力から個別描画までの接続', () => {
     expect(effect.style.left).toBe(flick.style.left)
     expect(effect.style.width).toBe(flick.style.width)
   })
+})
+
+describe('プレビューの譜面時計とFXの接続', () => {
+  it.each([0.5, 1, 2])('倍率%sで500msを補間し、途中ONと停止を反映する', async rate => {
+    localStorage.setItem('chart-editor__playback-rate', String(rate))
+    const chart = [note({ type: 88, measure: 0, lane: -1, option: ['lane', 'alpha', '0', '500'] })]
+    const before = JSON.stringify(chart)
+    const { wrapper: view, start, stop } = setup(false, chart)
+    const stage = view.get('.preview-stage').element as HTMLElement
+    const toggle = view.findAllComponents(VCheckbox)
+      .find(component => component.props('label') === 'エフェクトをプレビュー')!.get('input')
+
+    await start.trigger('click')
+    await drawFrame(250 / rate)
+    expect(stage.classList.contains('fx-active')).toBe(false)
+
+    await toggle.setValue(true)
+    expect(stage.style.getPropertyValue('--fx-lane')).toBe('0.5')
+    expect(stage.querySelector('.preview-effects')).toBeTruthy()
+    expect(stage.querySelector('.control')).toBeNull()
+
+    await drawFrame(500 / rate)
+    expect(stage.style.getPropertyValue('--fx-lane')).toBe('0')
+    await toggle.setValue(false)
+    expect(stage.style.getPropertyValue('--fx-lane')).toBe('')
+    await toggle.setValue(true)
+    await stop.trigger('click')
+
+    expect(stage.classList.contains('fx-active')).toBe(false)
+    expect(stage.style.getPropertyValue('--fx-lane')).toBe('')
+    expect(JSON.stringify(chart)).toBe(before)
+  })
+
+  it('RGBのみの分離から帯の移動・部分反転と全画面反転を合成し、EOFで固定する', async () => {
+    localStorage.setItem('chart-editor__preview-fx', 'true')
+    const chart = [
+      note({ type: 88, lane: -1, measure: 0, option: ['glitch', 'rgbSplit', '20'] }),
+      note({ type: 88, lane: -1, measure: 0, position: 1, index: 2, option: ['glitch', 'intensity', '1'] }),
+      note({ type: 88, lane: -1, measure: 0, position: 1, index: 3, option: ['glitch', 'invertBlend', '1'] }),
+      note({ type: 88, lane: -1, measure: 0, position: 1, index: 4, option: ['screen', 'invertBlend', '1', '1000'] }),
+      note({ type: 99, lane: -1, measure: 0, position: 2, index: 5, option: [] }),
+    ]
+    const { wrapper: view, start, stop } = setup(false, chart)
+    const stage = view.get('.preview-stage')
+
+    await start.trigger('click')
+    await drawFrame(250)
+
+    expect(Number(stage.get('[result="left"]').attributes('dx'))).toBeCloseTo(-6.72)
+    expect(Number(stage.get('[result="right"]').attributes('dx'))).toBeCloseTo(6.72)
+    expect(stage.get('[result="g"]').attributes('in')).toBe('SourceGraphic')
+    expect(stage.find('[result="negative0"]').exists()).toBe(false)
+
+    await drawFrame(1300)
+    expect(stage.attributes('style')).toContain('invert(0.5)')
+    const bands = stage.findAll('[result^="slice"]')
+    expect(bands).toHaveLength(3)
+    for (const [i, band] of bands.entries()) {
+      const negative = stage.get(`[result="negative${i}"]`)
+      expect(negative.attributes('in')).toBe('rgb')
+      expect(negative.attributes('y')).toBe(band.attributes('y'))
+      expect(negative.attributes('height')).toBe(band.attributes('height'))
+    }
+
+    const frozen = stage.get('filter').html()
+    await drawFrame(3000)
+    expect(stage.get('filter').html()).toBe(frozen)
+    await stop.trigger('click')
+    expect(stage.find('filter').exists()).toBe(false)
+    expect(stage.attributes('style') ?? '').not.toContain('invert')
+  })
+})
+
+it('減光の3項目・ノイズ・横ずれなしの帯内反転を別々に反映し、defaultで各層を外す', async () => {
+  localStorage.setItem('chart-editor__preview-fx', 'true')
+  const options = [
+    ['vignette', 'intensity', '0.8'],
+    ['vignette', 'radius', '0.25'],
+    ['vignette', 'smoothness', '0.5'],
+    ['noise', 'intensity', '0.6'],
+    ['glitch', 'invertBlend', '0.7'],
+  ]
+  const chart = options.flatMap((option, i) => [
+    note({ type: 88, lane: -1, measure: 0, index: i, option }),
+    note({ type: 88, lane: -1, measure: 1, index: i + 5, option: [...option.slice(0, 2), 'default'] }),
+  ])
+  const { wrapper: view, start } = setup(false, chart)
+  const stage = view.get('.preview-stage')
+
+  await start.trigger('click')
+  await drawFrame(100)
+  const noise = stage.get<HTMLElement>('.fx-noise').element
+  const position = noise.style.backgroundPosition
+  expect(noise.style.opacity).toBe('0.6')
+  expect(stage.get('.fx-overlay:not(.fx-noise)').attributes('style')).toContain('transparent 25%')
+  expect(stage.get('.fx-overlay:not(.fx-noise)').attributes('style')).toContain('0.8) 50%')
+  expect(stage.find('feOffset').exists()).toBe(false)
+  expect(stage.get('[result="negative0"]').attributes('in')).toBe('SourceGraphic')
+
+  await drawFrame(250)
+  expect(noise.style.backgroundPosition).not.toBe(position)
+  await drawFrame(2000)
+  expect(stage.find('filter').exists()).toBe(false)
+  expect(stage.find('.fx-overlay').exists()).toBe(false)
+  expect(stage.classes()).not.toContain('fx-active')
 })

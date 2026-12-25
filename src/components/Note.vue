@@ -100,7 +100,10 @@
         <strong v-if="noteOrbit !== 0" class="orbit">&gt;{{ noteOrbit }}</strong>
 
         <strong v-if="drawType === 97">BEAT {{ note.option[0] }}</strong>
-        {{ note.position }}/{{ note.split }}
+        <strong v-if="note.type === 88" class="fx-label" :title="fxLabel(note.option)">
+          {{ fxLabel(note.option) }}
+        </strong>
+        <template v-else>{{ note.position }}/{{ note.split }}</template>
         <strong v-if="drawType === 91">SpObj</strong>
         <strong v-if="drawType === 92">STOP</strong>
         <strong v-if="drawType === 93">WARP {{ note.option[0] }}</strong>
@@ -184,13 +187,28 @@
             hide-details
             label="ノート種別"
             :model-value="note.type"
-            @update:model-value="value => change('ノーツ種別を変更', () => note.type = value)"
+            @update:model-value="value => change('ノーツ種別を変更', () => setNoteType(note, value))"
             align="left"
             variant="outlined"
             density="compact"
           ></v-select>
         </v-list-item>
 
+        <v-list-item v-if="note.type === 88 && fxPeers.length > 1">
+          <v-select
+            label="同じ位置のFX"
+            :model-value="note.index"
+            :items="fxPeers.map(peer => ({ title: fxLabel(peer.option), value: peer.index }))"
+            @update:model-value="index => switchFx(Number(index))"
+            hide-details density="compact"
+          />
+        </v-list-item>
+        <v-list-item v-if="note.type === 88">
+          <v-alert v-if="getDuplicated" type="warning" density="compact">
+            同じ位置に同じFXパラメーターがあります。
+          </v-alert>
+          <FxFields :note="note" />
+        </v-list-item>
         <v-list-item v-if="getOptions.length > 0">
           <v-card-text>オプション</v-card-text>
           <template #append>
@@ -234,13 +252,15 @@
 </template>
 
 <script setup lang="ts">
+import FxFields from './FxFields.vue'
+import { fxLabel, setNoteType } from '@/composables/fx'
 import { computed, inject, ref, type ComponentPublicInstance } from 'vue'
 import { stopNumberInputArrowKeys } from '@/composables/useNumberInputKeys'
 import { type ExtendedNoteData, type Measure } from '@/types'
 import { isFlickNoteType, noteTypes, noteOptions } from '@/composables/useNoteTypes'
 import { getDividerLength, getNoteOffsetPixels, getTextureWidth } from '@/composables/noteGeometry'
 import { isDuplicated, hasError, isLanelessNote } from '@/composables/useNoteCheck'
-import { deleteNotesKey, otofudaWarningKey, setAppendNoteInfoKey, showSnackbarKey } from '@/composables/injectionKeys'
+import { fxMarkerGroupsKey, deleteNotesKey, otofudaWarningKey, setAppendNoteInfoKey, showSnackbarKey } from '@/composables/injectionKeys'
 import { useNoteMeasureEdit } from '@/composables/useNoteMeasureEdit'
 import { useNoteMenuLocation } from '@/composables/useNoteMenuLocation'
 import { noteDragKey } from '@/composables/useNoteDrag'
@@ -257,6 +277,9 @@ const props = defineProps<{
   measure: Measure
   currentChart: ExtendedNoteData[]
 }>()
+
+/** 重なったマーカーは同じ小節の既存メニューに操作を引き継ぐ。 */
+const emit = defineEmits<{ selectFx: [index: number] }>()
 
 const deleteNotes = inject(deleteNotesKey)!
 const setAppendNoteInfo = inject(setAppendNoteInfoKey)!
@@ -332,6 +355,23 @@ const {
   rememberMenuTarget,
 } = useNoteMenuLocation(menu, 240)
 
+/** 同じ位置の別のFXを選択したときだけ現在の編集を確定する。 */
+function switchFx(index: number) {
+  if (index !== props.note.index) {
+    menu.value = false
+    emit('selectFx', index)
+  }
+}
+
+/** 一覧から開く場合もマーカー自体をメニューの基準位置にする。 */
+function openFx(index: number) {
+  if (props.note.type === 88 && props.note.index === index) {
+    motionElement.value?.click()
+  }
+}
+
+defineExpose({ openFx })
+
 function deleteThisNote() {
   deleteNotes(props.note.index)
   menu.value = false
@@ -361,6 +401,10 @@ const drawOptions = computed(() => {
 
 /** 小節内での左端位置。フリックやテクスチャでは幅の中心に分数オフセットを加える。 */
 const positionLeft = computed(() => {
+  if (props.note.type === 88) {
+    return fxSlot.value * noteWidth.value
+  }
+
   // TAP, ロング, 区切り線, コメント
   if ([1, 2, 95, 100].includes(drawType.value)) {
     return (props.note.lane - 1) * 60
@@ -386,10 +430,26 @@ const positionLeft = computed(() => {
   return drawType.value === 96 ? -50 : 0
 })
 
+/** 制御線も通常ノーツと同じ小節内位置に合わせる。 */
 const positionBottom = computed(() => (props.note.position / props.note.split) * props.measure.measureHeight)
+
+/** 同位置のFXを配列順に並べ、内部番号で対象を特定する。 */
+const fxPeers = computed(() => props.currentChart.filter(other =>
+  other.type === 88 && other.measure === props.note.measure &&
+  other.position / other.split === props.note.position / props.note.split))
+/** メニューでは確定済みだけを扱い、描画幅には仮配置とシャドーも含める。 */
+const fxMarkerGroups = inject(fxMarkerGroupsKey, null)
+/** 単独で描画する場合は小節内の確定済みFXだけを並べる。 */
+const fxGroup = computed(() => fxMarkerGroups?.value.get(props.note) ?? fxPeers.value)
+/** 同じ内部番号の仮配置と区別するため参照で表示順を求める。 */
+const fxSlot = computed(() => Math.max(0, fxGroup.value.indexOf(props.note)))
 
 /** ノーツの描画幅。区切り線は左端基準で、フリックなどは中心から均等に広げる。 */
 const noteWidth = computed(() => {
+  if (props.note.type === 88) {
+    return 300 / Math.max(1, fxGroup.value.length)
+  }
+
   // TAP, ロング, 終点, コメント
   if ([1, 2, 89, 100].includes(drawType.value)) return 60
   // 左右フリック, 上下フリック

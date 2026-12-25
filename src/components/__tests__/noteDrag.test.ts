@@ -1247,3 +1247,46 @@ describe('譜面のドラッグ操作', () => {
     expect(chart.value[0]).toMatchObject({ lane: 3, position: 1, split: 4 })
   })
 })
+
+describe('FXの譜面位置と操作領域', () => {
+  it('小節途中のシャドーを仮配置・確定しても制御線が同じ高さに残る', async () => {
+    const fx = note({ type: 88, lane: -1, measure: 1, option: ['glitch', 'rgbSplit', '12'] })
+    const { wrapper, chart, previewProps } = setup([], { appendNote: fx })
+    const shadow = wrapper.get<HTMLElement>('.type88.shadow').element
+
+    expect(shadow.style.bottom).toBe('500px')
+    previewProps.appendNote = null
+    previewProps.preAppendNotes = [fx]
+    await nextTick()
+
+    expect(wrapper.get<HTMLElement>('.type88.preappend').element.style.bottom).toBe('500px')
+    previewProps.preAppendNotes = []
+    chart.value.push(fx)
+    await nextTick()
+
+    // 確定ノーツだけは小節の左下を原点とするため、小節自体の位置を加算する。
+    const marker = wrapper.get<HTMLElement>('.type88').element
+    const measure = marker.closest<HTMLElement>('.measure')!
+    expect(parseFloat(measure.style.bottom) + parseFloat(marker.style.bottom)).toBe(500)
+  })
+
+  it('同じ分数位置に内部番号の同じ確定・仮配置・挿入中のFXがあっても個別に操作できる', async () => {
+    const placed = note({ type: 88, lane: -1, option: ['glitch', 'intensity', '1'] })
+    const draft = { ...placed, position: 2, split: 8, option: ['glitch', 'invertBlend', '1'] }
+    const append = { ...placed, option: ['glitch', 'rgbSplit', '12'] }
+    const { wrapper, cancelNote } = setup([placed], { appendNote: append, preAppendNotes: [draft] })
+
+    const markers = wrapper.findAll<HTMLElement>('.type88')
+    expect(markers.map(marker => marker.element.style.width)).toEqual(['100px', '100px', '100px'])
+    const positions = markers.map(marker => {
+      const origin = marker.element.closest('.measure') ? 60 : 0
+      return origin + parseFloat(marker.element.style.left)
+    })
+    expect(positions.sort((a, b) => a - b)).toEqual([60, 160, 260])
+
+    await wrapper.get('.type88.preappend').trigger('click')
+    expect(cancelNote).toHaveBeenCalledWith(draft.index)
+    await wrapper.get('.measure .type88').trigger('click')
+    expect(wrapper.get('.fx-fields input[aria-label="値"]').element).toHaveProperty('value', '1')
+  })
+})

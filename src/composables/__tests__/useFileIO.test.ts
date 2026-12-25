@@ -446,6 +446,20 @@ describe('ファイル変更時の再生停止と読み込みの競合', () => {
     expect(s.io.isLoaded.value).toBe(true)
   })
 
+  it('全難易度のFX警告を知らせ、未対応の配列や重複を読み込み時に削除しない', () => {
+    const { io, chartData, showSnackbar } = setupChange()
+    const item = { type: 88, lane: -1, measure: 0, position: 1, split: 2, option: ['lane', 'alpha', '1'], end: [] }
+    const unknown = ['future', 'mode', 'abc', '', 'custom']
+    const hard = [item, { ...item, position: 2, split: 4 }, { ...item, option: unknown }]
+
+    io.readFile(new File([''], 'fx.json'))
+    ControlledFileReader.instances[0].complete(JSON.stringify({ hard }))
+
+    expect(showSnackbar).toHaveBeenCalledWith(expect.stringMatching(/不正なFX 1件.*重複FX 1件/))
+    expect(chartData.chartObject.value.hard.map(note => note.option)).toEqual([item.option, item.option, unknown])
+    expect(chartData.hasUnsavedChanges.value).toBe(false)
+  })
+
   it('番号が重複した譜面を読み込んでLEDを削除しても他のノーツは残る', () => {
     const s = setupChange()
     const tap = { index: 1, type: 1, lane: 1, measure: 0, position: 0, split: 8, option: [], end: [] }

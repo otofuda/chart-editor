@@ -35,22 +35,31 @@ defineProps<{
 <style lang="scss" scoped>
 .measure {
   width: 300px;
-  background: #303030;
+  // レーンの透明度は子ノーツや操作ボタンに継承させない。
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: #303030;
+    opacity: var(--fx-lane, 1);
+  }
   color: #ffffff;
   position: absolute;
   right: 60px;
 
-  &:not(.hiddenControl) {
+  &:not(.hiddenControl)::before {
     box-shadow: inset 0 -1px 0 0 #a0a0a0;
   }
 
-  &.isStop {
+  &.isStop::before {
     background: #572828;
   }
 
   &__separator {
     position: absolute;
     background: #606060;
+    opacity: var(--fx-lane, 1);
     width: 1px;
     inset-block: 0;
   }

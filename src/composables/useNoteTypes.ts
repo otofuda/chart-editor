@@ -21,6 +21,7 @@ export const noteTypes: NoteTypeEntry[] = [
   { title: '音札', value: 5 },
   { title: '上フリック', value: 6 },
   { title: '下フリック', value: 7 },
+  { title: 'エフェクト制御', value: 88 },
   { title: '中点 / 終端なし', value: 89 },
   { title: 'ダミー', value: 90 },
   { title: '特殊オブジェクト', value: 91 },
